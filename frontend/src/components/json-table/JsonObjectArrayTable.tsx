@@ -34,6 +34,7 @@ import {
   ContextMenu,
   ContextMenuCheckboxItem,
   ContextMenuContent,
+  ContextMenuGroup,
   ContextMenuItem,
   ContextMenuLabel,
   ContextMenuRadioGroup,
@@ -310,7 +311,9 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
           <span className="truncate">{headerLabel}</span>
         </ContextMenuTrigger>
         <ContextMenuContent>
-          <ContextMenuLabel>{headerLabel}</ContextMenuLabel>
+          <ContextMenuGroup>
+            <ContextMenuLabel>{headerLabel}</ContextMenuLabel>
+          </ContextMenuGroup>
           <ContextMenuItem
             onSelect={() => onSortingChange([{ id: columnId, desc: false }])}
           >
