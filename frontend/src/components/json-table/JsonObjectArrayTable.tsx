@@ -1,15 +1,18 @@
 import {
   flexRender,
   getCoreRowModel,
+  getFacetedRowModel,
   getFilteredRowModel,
   getSortedRowModel,
   useReactTable,
+  type Column,
   type ColumnDef,
   type ColumnFiltersState,
   type Row,
   type SortingState,
   type VisibilityState,
 } from '@tanstack/react-table';
+import { CaretDown, CaretUp, CaretUpDown, Funnel } from '@phosphor-icons/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Fragment,
@@ -29,7 +32,8 @@ import {
   type JsonTableColumnPlan,
 } from '../../lib/json-table-pivot';
 import {
-  collectJsonTableDistinctDisplayValues,
+  collectJsonTableDisplayValues,
+  collectJsonTableValueCounts,
   jsonTableFilterTest,
   type JsonTableColumnFilterState,
   type JsonTableValueFilter,
@@ -38,10 +42,11 @@ import { JSON_TIME_FORMATS, type JsonTimeFormat } from '../../lib/json-time-form
 import { isJsonTableTimeFieldKey } from '../../lib/json-table-time-field';
 import { jsonTableSortingFn, jsonTableSortableValue } from '../../lib/json-table-sort';
 
+import { Button } from '../ui/button';
+import { Checkbox } from '../ui/checkbox';
 import { Input } from '../ui/input';
 import {
   ContextMenu,
-  ContextMenuCheckboxItem,
   ContextMenuContent,
   ContextMenuGroup,
   ContextMenuItem,
@@ -54,6 +59,13 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '../ui/context-menu';
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger,
+} from '../ui/popover';
 import { ScrollArea } from '../ui/scroll-area';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
 import { jsonTableColumnHasSettings } from './json-table-layer-store';
@@ -169,34 +181,109 @@ const JsonTableVirtualRows = memo(function JsonTableVirtualRows({
   );
 });
 
-function ColumnTextFilter({
-  value,
-  label,
-  placeholder,
-  onChange,
+function JsonTableFilterValues({
+  column,
+  rows,
+  plan,
+  fieldKey,
+  timeFormat,
 }: {
-  value: string;
-  label: string;
-  placeholder: string;
-  onChange: (value: string) => void;
+  column: Column<Record<string, unknown>>;
+  rows: Props['rows'];
+  plan: JsonTableColumnPlan;
+  fieldKey: string | undefined;
+  timeFormat: JsonTimeFormat;
 }) {
+  const { t } = useJsonTablePreviewContext();
+  const [search, setSearch] = useState('');
+  const searchLabel = t('jsonTool.tableFilterSearch');
+  const emptyLabel = t('jsonTool.tableFilterEmptyValue');
+  const query = search.trim().toLocaleLowerCase();
+  const filter = column.getFilterValue() as JsonTableValueFilter | undefined;
+  const selectedValues = new Set(filter?.kind === 'values' ? filter.values : []);
+  const { displayValues, distinctValues } = useMemo(() => {
+    const displayValues = collectJsonTableDisplayValues(
+      rows.map((row) => getJsonTableCellValue(row, plan)),
+      fieldKey,
+      timeFormat,
+      t,
+    );
+    const distinctValues = [...new Set(displayValues)].sort((a, b) =>
+      a.localeCompare(b, undefined, { sensitivity: 'accent' }),
+    );
+    return { displayValues, distinctValues };
+  }, [rows, plan, fieldKey, timeFormat, t]);
+
+  // TanStack 已计算各列的匹配结果，列级候选行会忽略本列筛选。
+  const facetedRows = column.getFacetedRowModel().rows;
+  const totals = useMemo(() => {
+    const counts = collectJsonTableValueCounts(
+      displayValues,
+      facetedRows.map((row) => row.index),
+    );
+    return new Map(counts.map(({ value, total }) => [value, total]));
+  }, [displayValues, facetedRows]);
+  const choices = useMemo(
+    () => {
+      if (!query) return distinctValues;
+      return distinctValues.filter((value) =>
+        (value || emptyLabel).toLocaleLowerCase().includes(query),
+      );
+    },
+    [distinctValues, emptyLabel, query],
+  );
+
   return (
-    <div
-      className="px-2 pb-1.5 pt-1"
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape') event.stopPropagation();
-      }}
-    >
+    <>
       <Input
-        value={value}
-        aria-label={label}
-        placeholder={placeholder}
-        className="h-7 font-mono text-xs"
-        onChange={(event) => onChange(event.target.value)}
+        type="search"
+        value={search}
+        aria-label={searchLabel}
+        placeholder={searchLabel}
+        className="h-7 text-xs"
+        onChange={(event) => setSearch(event.target.value)}
       />
-    </div>
+      <div className="json-table-filter-row mx-1 rounded-md bg-muted/50 text-xs text-muted-foreground">
+        <span>{t('jsonTool.tableFilterValue')}</span>
+        <span>{t('jsonTool.tableFilterCount')}</span>
+      </div>
+      {choices.length > 0 ? (
+        <ScrollArea className="json-table-filter-list" options={{ overflow: { x: 'hidden' } }}>
+          {choices.map((value) => {
+            const label = value || emptyLabel;
+            return (
+              <label
+                key={value}
+                className="json-table-filter-row rounded-md text-xs even:bg-muted/30 hover:bg-muted/50"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <Checkbox
+                    aria-label={label}
+                    checked={selectedValues.has(value)}
+                    onCheckedChange={(checked) => {
+                      column.setFilterValue((previous: JsonTableValueFilter | undefined) => {
+                        const values = new Set(previous?.kind === 'values' ? previous.values : []);
+                        if (checked) values.add(value);
+                        else values.delete(value);
+                        return values.size > 0 ? { kind: 'values', values: [...values] } : undefined;
+                      });
+                    }}
+                  />
+                  <span className="truncate font-mono" title={label}>
+                    {label}
+                  </span>
+                </span>
+                <span className="tabular-nums text-muted-foreground">{totals.get(value) ?? 0}</span>
+              </label>
+            );
+          })}
+        </ScrollArea>
+      ) : (
+        <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
+          {t('jsonTool.tableFilterNoResults')}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -316,6 +403,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
+    getFacetedRowModel: getFacetedRowModel(),
     onSortingChange,
     onColumnFiltersChange,
     onColumnVisibilityChange,
@@ -338,9 +426,8 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
     [layerStore, tablePath],
   );
 
-  const renderHeaderMenu = (columnId: string, headerLabel: string) => {
-    const column = table.getColumn(columnId);
-    if (!column || columnId === '__rowIndex') return headerLabel;
+  const renderHeader = (column: Column<Record<string, unknown>>, headerLabel: string) => {
+    const columnId = column.id;
     const meta = column.columnDef.meta as {
       plan: JsonTableColumnPlan;
       fieldKey?: string;
@@ -355,167 +442,154 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
       isPivot ? fieldName : undefined,
       layerSnapshot,
     );
-    const sortDir = layerSnapshot.sorting.find((s) => s.id === columnId)?.desc;
+    const sortDirection = column.getIsSorted();
+    const SortIcon =
+      sortDirection === 'asc' ? CaretUp : sortDirection === 'desc' ? CaretDown : CaretUpDown;
     const menuOpen = openColumnId === columnId;
-    const enumChoices = menuOpen
-      ? collectJsonTableDistinctDisplayValues(
-          rows.map((row) => getJsonTableCellValue(row, plan)),
-          fieldKey,
-          timeForColumn(columnId, fieldKey),
-          t,
-        )
-      : null;
-    const currentFilter = layerSnapshot.columnFilters[columnId];
+    const isFiltered = column.getIsFiltered();
+    const filterTitle = t('jsonTool.tableFilterTitle', { column: headerLabel });
+    const sortLabel = t('jsonTool.tableSortToggle', { column: headerLabel });
 
     return (
-      <ContextMenu open={menuOpen} onOpenChange={(open) => setOpenColumnId(open ? columnId : null)}>
-        <ContextMenuTrigger
-          className="inline-flex max-w-full items-center gap-1"
-          tabIndex={0}
-          role="button"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
-              event.preventDefault();
-              setOpenColumnId(columnId);
-            }
-          }}
+      <div className="json-table-header">
+        <ContextMenu
+          open={menuOpen}
+          onOpenChange={(open) => setOpenColumnId(open ? columnId : null)}
         >
-          {showDot ? (
-            <span
-              className="json-table-col-dot size-1.5 shrink-0 rounded-full bg-primary"
-              aria-hidden
-            />
-          ) : null}
-          <span className="truncate">{headerLabel}</span>
-        </ContextMenuTrigger>
-        <ContextMenuContent>
-          <ContextMenuGroup>
-            <ContextMenuLabel>{headerLabel}</ContextMenuLabel>
-          </ContextMenuGroup>
-          <ContextMenuItem onClick={() => onSortingChange([{ id: columnId, desc: false }])}>
-            {t('jsonTool.tableSortAsc')}
-            {sortDir === false ? ' ✓' : ''}
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => onSortingChange([{ id: columnId, desc: true }])}>
-            {t('jsonTool.tableSortDesc')}
-            {sortDir === true ? ' ✓' : ''}
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => onSortingChange([])}>
-            {t('jsonTool.tableSortClear')}
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            onClick={() => {
-              column.toggleVisibility(false);
+          <ContextMenuTrigger
+            className="inline-flex max-w-full items-center gap-1"
+            tabIndex={0}
+            role="button"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
+                event.preventDefault();
+                setOpenColumnId(columnId);
+              }
             }}
           >
-            {t('jsonTool.tableHideColumn')}
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          {fieldKey && isJsonTableTimeFieldKey(fieldKey) ? (
-            <ContextMenuSub>
-              <ContextMenuSubTrigger>{t('jsonTool.tableTimeFormat')}</ContextMenuSubTrigger>
-              <ContextMenuSubContent>
-                <ContextMenuRadioGroup
-                  value={timeForColumn(columnId, fieldKey)}
-                  onValueChange={(value) => {
-                    const formats = {
-                      ...layerSnapshot.columnTimeFormats,
-                      [columnId]: value as JsonTimeFormat,
-                    };
-                    applyLayerPatch({ columnTimeFormats: formats });
-                  }}
-                >
-                  {JSON_TIME_FORMATS.map((fmt) => (
-                    <ContextMenuRadioItem key={fmt} value={fmt}>
-                      {t(`jsonTool.timeFormats.${fmt}`)}
-                    </ContextMenuRadioItem>
-                  ))}
-                </ContextMenuRadioGroup>
-              </ContextMenuSubContent>
-            </ContextMenuSub>
-          ) : null}
-          {plan.kind === 'field' &&
-          pivotableFields.has(plan.field) &&
-          !flattenedFields.has(plan.field) ? (
+            {showDot ? (
+              <span
+                className="json-table-col-dot size-1.5 shrink-0 rounded-full bg-primary"
+                aria-hidden
+              />
+            ) : null}
+            <span className="truncate">{headerLabel}</span>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuGroup>
+              <ContextMenuLabel>{headerLabel}</ContextMenuLabel>
+            </ContextMenuGroup>
+            <ContextMenuSeparator />
             <ContextMenuItem
               onClick={() => {
-                const next = new Set(flattenedFields);
-                next.add(plan.field);
-                applyLayerPatch({ flattenedFields: next });
+                column.toggleVisibility(false);
               }}
             >
-              {t('jsonTool.tableFlattenPivot')}
+              {t('jsonTool.tableHideColumn')}
             </ContextMenuItem>
-          ) : null}
-          {isPivot ? (
-            <ContextMenuItem
-              onClick={() => {
-                const next = new Set(flattenedFields);
-                next.delete(fieldName);
-                applyLayerPatch({ flattenedFields: next });
-              }}
-            >
-              {t('jsonTool.tableUnflattenPivot')}
-            </ContextMenuItem>
-          ) : null}
-          <ContextMenuSub>
-            <ContextMenuSubTrigger>{t('jsonTool.tableFilter')}</ContextMenuSubTrigger>
-            <ContextMenuSubContent className="max-h-64">
-              {enumChoices ? (
-                enumChoices.values.map((value) => {
-                  const selected =
-                    currentFilter?.kind === 'values' && currentFilter.values.includes(value);
-                  return (
-                    <ContextMenuCheckboxItem
-                      key={value || '—'}
-                      checked={selected}
-                      onCheckedChange={(checked) => {
-                        const base =
-                          currentFilter?.kind === 'values' ? [...currentFilter.values] : [];
-                        const nextValues = checked
-                          ? [...new Set([...base, value])]
-                          : base.filter((v) => v !== value);
-                        const filters = { ...layerSnapshot.columnFilters };
-                        if (nextValues.length)
-                          filters[columnId] = { kind: 'values', values: nextValues };
-                        else delete filters[columnId];
-                        applyLayerPatch({ columnFilters: filters });
-                      }}
-                    >
-                      <span className="max-w-48 truncate font-mono text-xs">{value || '—'}</span>
-                    </ContextMenuCheckboxItem>
-                  );
-                })
-              ) : (
-                <ColumnTextFilter
-                  value={currentFilter?.kind === 'contains' ? currentFilter.query : ''}
-                  label={t('jsonTool.tableFilterContains')}
-                  placeholder={t('jsonTool.tableFilterContainsHint')}
-                  onChange={(query) => {
-                    const filters = { ...layerSnapshot.columnFilters };
-                    if (query.trim()) filters[columnId] = { kind: 'contains', query };
-                    else delete filters[columnId];
-                    applyLayerPatch({ columnFilters: filters });
-                  }}
-                />
-              )}
-              <ContextMenuSeparator />
+            {fieldKey && isJsonTableTimeFieldKey(fieldKey) ? (
+              <ContextMenuSub>
+                <ContextMenuSubTrigger>{t('jsonTool.tableTimeFormat')}</ContextMenuSubTrigger>
+                <ContextMenuSubContent>
+                  <ContextMenuRadioGroup
+                    value={timeForColumn(columnId, fieldKey)}
+                    onValueChange={(value) => {
+                      const formats = {
+                        ...layerSnapshot.columnTimeFormats,
+                        [columnId]: value as JsonTimeFormat,
+                      };
+                      applyLayerPatch({ columnTimeFormats: formats });
+                    }}
+                  >
+                    {JSON_TIME_FORMATS.map((fmt) => (
+                      <ContextMenuRadioItem key={fmt} value={fmt}>
+                        {t(`jsonTool.timeFormats.${fmt}`)}
+                      </ContextMenuRadioItem>
+                    ))}
+                  </ContextMenuRadioGroup>
+                </ContextMenuSubContent>
+              </ContextMenuSub>
+            ) : null}
+            {plan.kind === 'field' &&
+             pivotableFields.has(plan.field) &&
+             !flattenedFields.has(plan.field) ? (
               <ContextMenuItem
                 onClick={() => {
-                  const filters = { ...layerSnapshot.columnFilters };
-                  delete filters[columnId];
-                  applyLayerPatch({ columnFilters: filters });
+                  const next = new Set(flattenedFields);
+                  next.add(plan.field);
+                  applyLayerPatch({ flattenedFields: next });
                 }}
               >
-                {t('jsonTool.tableFilterClear')}
+                {t('jsonTool.tableFlattenPivot')}
               </ContextMenuItem>
-            </ContextMenuSubContent>
-          </ContextMenuSub>
-        </ContextMenuContent>
-      </ContextMenu>
+            ) : null}
+            {isPivot ? (
+              <ContextMenuItem
+                onClick={() => {
+                  const next = new Set(flattenedFields);
+                  next.delete(fieldName);
+                  applyLayerPatch({ flattenedFields: next });
+                }}
+              >
+                {t('jsonTool.tableUnflattenPivot')}
+              </ContextMenuItem>
+            ) : null}
+          </ContextMenuContent>
+        </ContextMenu>
+        <div className="json-table-header-actions">
+          <Popover>
+            <PopoverTrigger
+              render={<Button variant="ghost" size="icon-xs" />}
+              aria-label={filterTitle}
+              title={filterTitle}
+              data-active={isFiltered || undefined}
+            >
+              <Funnel aria-hidden weight={isFiltered ? 'fill' : 'regular'} />
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              className="max-h-(--available-height) max-w-(--available-width) overflow-hidden"
+            >
+              <PopoverTitle className="truncate" title={filterTitle}>
+                {filterTitle}
+              </PopoverTitle>
+              <JsonTableFilterValues
+                column={column}
+                rows={rows}
+                plan={plan}
+                fieldKey={fieldKey}
+                timeFormat={timeForColumn(columnId, fieldKey)}
+              />
+              <div className="flex items-center justify-between gap-2">
+                <PopoverDescription className="text-xs">
+                  {t('jsonTool.tableFilterHint')}
+                </PopoverDescription>
+                {isFiltered ? (
+                  <Button variant="ghost" size="xs" onClick={() => column.setFilterValue(undefined)}>
+                    {t('jsonTool.tableFilterClear')}
+                  </Button>
+                ) : null}
+              </div>
+            </PopoverContent>
+          </Popover>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={sortLabel}
+            title={sortLabel}
+            data-active={Boolean(sortDirection) || undefined}
+            onClick={() =>
+              onSortingChange(
+                sortDirection === 'desc' ? [] : [{ id: columnId, desc: sortDirection === 'asc' }],
+              )
+            }
+          >
+            <SortIcon aria-hidden />
+          </Button>
+        </div>
+      </div>
     );
   };
 
@@ -524,23 +598,34 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
       <TableHeader className={stickyHeader && !nested ? 'sticky top-0 z-10 bg-card' : 'bg-card'}>
         {table.getHeaderGroups().map((group) => (
           <TableRow key={group.id}>
-            {group.headers.map((header) => (
-              <TableHead
-                key={header.id}
-                className={
-                  header.column.id !== '__rowIndex' && numericKeys.has(header.column.id)
-                    ? 'is-numeric'
-                    : undefined
-                }
-              >
-                {header.column.id === '__rowIndex'
-                  ? null
-                  : renderHeaderMenu(
-                      header.column.id,
-                      flexRender(header.column.columnDef.header, header.getContext()) as string,
-                    )}
-              </TableHead>
-            ))}
+            {group.headers.map((header) => {
+              const column = header.column;
+              const sortDirection = column.getIsSorted();
+              return (
+                <TableHead
+                  key={header.id}
+                  className={
+                    column.id !== '__rowIndex' && numericKeys.has(column.id)
+                      ? 'is-numeric'
+                      : undefined
+                  }
+                  aria-sort={
+                    sortDirection === 'asc'
+                      ? 'ascending'
+                      : sortDirection === 'desc'
+                        ? 'descending'
+                        : undefined
+                  }
+                >
+                  {column.id === '__rowIndex'
+                    ? null
+                    : renderHeader(
+                        column,
+                        flexRender(column.columnDef.header, header.getContext()) as string,
+                      )}
+                </TableHead>
+              );
+            })}
           </TableRow>
         ))}
       </TableHeader>

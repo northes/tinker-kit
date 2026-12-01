@@ -212,6 +212,30 @@
 .json-table-col-dot {
   background: var(--primary);
 }
+.json-table-header,
+.json-table-header-actions {
+  display: inline-flex;
+  align-items: center;
+}
+.json-table-header {
+  gap: 4px;
+  max-width: 100%;
+}
+.json-table-header-actions > [data-active] {
+  color: var(--foreground);
+}
+.json-table-filter-list {
+  min-height: 0;
+  max-height: 15rem;
+}
+.json-table-filter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 28px;
+  padding-inline: 8px;
+}
 .json-table-shell .json-table-scroll-host {
   height: 100%;
   min-height: 0;

@@ -104,57 +104,23 @@ const { createJsonTableLayerStore } = loadModule(
 const { createJsonTableExpansion } = loadModule(resolve(srcDir, 'lib/json-table-expansion.ts'));
 
 const labels = {
-  'jsonTool.tableFilter': '筛选',
-  'jsonTool.tableFilterClear': '清除筛选',
-  'jsonTool.tableSortAsc': '升序',
-  'jsonTool.tableSortDesc': '降序',
-  'jsonTool.tableSortClear': '清除排序',
-  'jsonTool.tableHideColumn': '隐藏列',
+  'jsonTool.tableFilterTitle': '筛选「{{column}}」',
+  'jsonTool.tableFilterSearch': '搜索值',
+  'jsonTool.tableSortToggle': '切换「{{column}}」的排序',
 };
 
 function textOf(node) {
   return (node.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
-function itemByLabel(label) {
-  return [...document.querySelectorAll('[role="menuitem"]')].find((node) => textOf(node) === label);
+async function click(selector, parent = document) {
+  const element = parent.querySelector(selector);
+  assert.ok(element, `找不到控件 ${selector}`);
+  await act(async () => element.click());
+  return element;
 }
 
-async function openColumnMenu(header) {
-  const trigger = header.querySelector('[role="button"]');
-  assert.ok(trigger, '列头应可打开菜单');
-  trigger.focus();
-  await act(async () => {
-    trigger.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
-    );
-  });
-}
-
-async function openFilterSubmenu() {
-  const trigger = itemByLabel(labels['jsonTool.tableFilter']);
-  assert.ok(trigger, '筛选子菜单应在列菜单里');
-  await act(async () => {
-    trigger.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-    trigger.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-    trigger.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
-  });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  });
-  if (!itemByLabel(labels['jsonTool.tableFilterClear'])) {
-    await act(async () => {
-      trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-      trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    });
-  }
-}
-
-async function mountFilteredTable(layerStore) {
-  layerStore.updateLayer('', {
-    columnFilters: { name: { kind: 'values', values: ['keep'] } },
-  });
+async function mountTable(layerStore, rows) {
   const viewport = document.createElement('div');
   Object.defineProperty(viewport, 'offsetWidth', { value: 800 });
   Object.defineProperty(viewport, 'offsetHeight', { value: 400 });
@@ -169,7 +135,7 @@ async function mountFilteredTable(layerStore) {
     viewport,
     registerTableScroller: () => () => {},
     searchHitRanges: () => [],
-    t: (key) => labels[key] ?? key,
+    t: (key, options) => (labels[key] ?? key).replace('{{column}}', options?.column ?? ''),
   };
   await act(async () => {
     root.render(
@@ -177,7 +143,7 @@ async function mountFilteredTable(layerStore) {
         JsonTablePreviewContext.Provider,
         { value: context },
         createElement(JsonObjectArrayTable, {
-          rows: [{ name: 'keep' }, { name: 'drop' }],
+          rows,
           tablePath: '',
           stickyHeader: false,
           nested: true,
@@ -196,37 +162,101 @@ async function mountFilteredTable(layerStore) {
   };
 }
 
-function visibleNames() {
-  return [...document.querySelectorAll('[data-row-index]')].map((row) => textOf(row));
+function visibleRowIndexes() {
+  return [...document.querySelectorAll('[data-row-index]')].map((row) => Number(row.dataset.rowIndex));
+}
+
+function checkboxFor(dialog, value) {
+  const checkbox = dialog.querySelector(`[role="checkbox"][aria-label="${value}"]`);
+  assert.ok(checkbox, `弹层中应包含选项 ${value}`);
+  return checkbox;
 }
 
 after(() => {
   dom.window.close();
 });
 
-test('列筛选后点清除筛选会去掉筛选并恢复被藏起的行', async () => {
+test('表头筛选立即应用多选，取消全部勾选后恢复行', async () => {
   const layerStore = createJsonTableLayerStore();
-  const view = await mountFilteredTable(layerStore);
+  const groupFilter = { kind: 'values', values: ['in'] };
+  layerStore.updateLayer('', { columnFilters: { group: groupFilter } });
+  const view = await mountTable(layerStore, [
+    { name: 'keep', group: 'in' },
+    { name: 'also', group: 'in' },
+    { name: 'third', group: 'in' },
+    { name: 'keep', group: 'out' },
+    ...Array.from({ length: 13 }, (_, index) => ({ name: `other-${index}`, group: 'out' })),
+  ]);
   try {
-    assert.deepEqual(layerStore.getLayer('').columnFilters, {
-      name: { kind: 'values', values: ['keep'] },
-    });
-    assert.deepEqual(visibleNames(), ['0keep']);
+    const trigger = await click('thead button[aria-label="筛选「name」"]');
+    assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.ok(dialog);
+    const search = dialog.querySelector('input[aria-label="搜索值"]');
+    assert.ok(search);
+    assert.equal(dialog.querySelectorAll('[role="checkbox"]').length, 16);
+    assert.equal(textOf(checkboxFor(dialog, 'keep').closest('label').lastElementChild), '1');
+    assert.equal(textOf(checkboxFor(dialog, 'other-12').closest('label').lastElementChild), '0');
 
-    const header = [...document.querySelectorAll('th')].find((cell) => textOf(cell) === 'name');
-    assert.ok(header);
-    await openColumnMenu(header);
-    await openFilterSubmenu();
-    const clear = itemByLabel(labels['jsonTool.tableFilterClear']);
-    assert.ok(clear, '应能点到清除筛选');
+    const setSearchValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     await act(async () => {
-      clear.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-      clear.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-      clear.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      setSearchValue.call(search, 'OTHER-12');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    assert.equal(dialog.querySelectorAll('[role="checkbox"]').length, 1);
+    checkboxFor(dialog, 'other-12');
+    assert.deepEqual(layerStore.getLayer('').columnFilters, { group: groupFilter });
+    await act(async () => {
+      setSearchValue.call(search, '');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('[role="checkbox"][aria-label="keep"]', dialog);
+    assert.equal(checkboxFor(dialog, 'keep').getAttribute('aria-checked'), 'true');
+    assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+    assert.deepEqual(visibleRowIndexes(), [0]);
+    assert.equal(textOf(checkboxFor(dialog, 'also').closest('label').lastElementChild), '1');
 
-    assert.deepEqual(layerStore.getLayer('').columnFilters, {});
-    assert.deepEqual(visibleNames().sort(), ['0keep', '1drop']);
+    await click('[role="checkbox"][aria-label="also"]', dialog);
+    assert.deepEqual(layerStore.getLayer('').columnFilters, {
+      group: groupFilter,
+      name: { kind: 'values', values: ['keep', 'also'] },
+    });
+    assert.deepEqual(visibleRowIndexes(), [0, 1]);
+
+    await click('[role="checkbox"][aria-label="keep"]', dialog);
+    await click('[role="checkbox"][aria-label="also"]', dialog);
+    assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+    assert.deepEqual(layerStore.getLayer('').columnFilters, { group: groupFilter });
+    assert.deepEqual(visibleRowIndexes(), [0, 1, 2]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('排序按钮依次切换升序、降序和无排序，并且只排一列', async () => {
+  const layerStore = createJsonTableLayerStore();
+  const view = await mountTable(layerStore, [
+    { name: 'b', rank: 1 },
+    { name: 'a', rank: 0 },
+  ]);
+  try {
+    await click('thead button[aria-label="切换「rank」的排序"]');
+    const nameSort = 'thead button[aria-label="切换「name」的排序"]';
+    const trigger = await click(nameSort);
+    const header = trigger.closest('th');
+    assert.equal(header.getAttribute('aria-sort'), 'ascending');
+    assert.deepEqual(layerStore.getLayer('').sorting, [{ id: 'name', desc: false }]);
+    assert.deepEqual(visibleRowIndexes(), [1, 0]);
+
+    await click(nameSort);
+    assert.equal(header.getAttribute('aria-sort'), 'descending');
+    assert.deepEqual(layerStore.getLayer('').sorting, [{ id: 'name', desc: true }]);
+    assert.deepEqual(visibleRowIndexes(), [0, 1]);
+
+    await click(nameSort);
+    assert.equal(header.hasAttribute('aria-sort'), false);
+    assert.deepEqual(layerStore.getLayer('').sorting, []);
+    assert.deepEqual(visibleRowIndexes(), [0, 1]);
   } finally {
     await view.unmount();
   }

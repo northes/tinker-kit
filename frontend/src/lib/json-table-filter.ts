@@ -7,8 +7,6 @@ export type JsonTableValueFilter =
 
 export type JsonTableColumnFilterState = Record<string, JsonTableValueFilter>;
 
-export const JSON_TABLE_FILTER_ENUM_MAX = 12;
-
 const isContainer = (value: unknown): boolean => value !== null && typeof value === 'object';
 
 /** 与单元格展示一致的可筛文本（不含容器折叠标签）。 */
@@ -28,26 +26,25 @@ export function jsonTableCellDisplayText(
   return t('jsonTool.tablePreviewUnsupported');
 }
 
-export function collectJsonTableDistinctDisplayValues(
-  values: unknown[],
+export function collectJsonTableDisplayValues(
+  values: readonly unknown[],
   fieldKey: string | undefined,
   timeFormat: JsonTimeFormat,
   t: (key: string) => string,
-  maxDistinct = JSON_TABLE_FILTER_ENUM_MAX,
-): { values: string[]; exhaustive: boolean } | null {
-  const seen = new Set<string>();
-  let hasTextLike = false;
-  for (const value of values) {
-    const text = jsonTableCellDisplayText(value, fieldKey, timeFormat, t);
-    if (text === '') hasTextLike = true;
-    seen.add(text);
-    if (seen.size > maxDistinct) return null;
+): string[] {
+  return values.map((value) => jsonTableCellDisplayText(value, fieldKey, timeFormat, t));
+}
+
+export function collectJsonTableValueCounts(
+  displayValues: readonly string[],
+  rowIndexes: readonly number[],
+): { value: string; total: number }[] {
+  const totals = new Map<string, number>();
+  for (const rowIndex of rowIndexes) {
+    const value = displayValues[rowIndex];
+    if (value !== undefined) totals.set(value, (totals.get(value) ?? 0) + 1);
   }
-  if (hasTextLike && seen.size > maxDistinct) return null;
-  const sorted = [...seen].sort((a, b) =>
-    a.localeCompare(b, undefined, { sensitivity: 'accent' }),
-  );
-  return { values: sorted, exhaustive: true };
+  return [...totals].map(([value, total]) => ({ value, total }));
 }
 
 export function jsonTableFilterTest(
