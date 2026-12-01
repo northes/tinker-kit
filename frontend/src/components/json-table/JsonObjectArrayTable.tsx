@@ -341,7 +341,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
   }, [syncTableMeasureFont, rows.length, columnPlan.length]);
 
   useEffect(() => {
-    if (typeof document === 'undefined') return;
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
     const root = document.documentElement;
     const observer = new MutationObserver(() => syncTableMeasureFont());
     observer.observe(root, { attributes: true, attributeFilter: ['style'] });
@@ -364,10 +364,25 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
             column.kind === 'field' ? column.field : column.header,
             column.kind === 'field' ? column.field : column.fieldKey,
           ),
+        columnHasSettings: (column) =>
+          jsonTableColumnHasSettings(
+            column.kind === 'field' ? column.field : column.header,
+            column.kind === 'field' ? column.field : column.fieldKey,
+            column.kind === 'pivot' ? column.arrayField : undefined,
+            layerSnapshot,
+          ),
         t,
         font: tableMeasureFont,
       }),
-    [columnPlan, layerSnapshot.columnTimeFormats, rows, t, timeForColumn, tableMeasureFont],
+    [
+      columnPlan,
+      layerSnapshot,
+      layerSnapshot.columnTimeFormats,
+      rows,
+      t,
+      timeForColumn,
+      tableMeasureFont,
+    ],
   );
 
   const columnWidthStyle = useCallback(

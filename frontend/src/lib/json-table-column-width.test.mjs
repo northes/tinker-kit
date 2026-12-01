@@ -5,6 +5,7 @@ import {
   JSON_TABLE_COLUMN_MAX_PX,
   JSON_TABLE_MEASURE_FONT_MONO_FALLBACK,
   collectJsonTableColumnWidths,
+  jsonTableColumnHeaderChromeContentPx,
   jsonTableMeasureFontFallback,
   measureJsonTableTextWidth,
   resolveJsonTableMeasureFont,
@@ -12,6 +13,7 @@ import {
 
 const measured = [];
 const font = '16px monospace';
+const headerChromeNoDot = jsonTableColumnHeaderChromeContentPx(false);
 
 globalThis.document = {
   createElement() {
@@ -50,7 +52,9 @@ test('短列取最宽文本，并加上左右内边距', () => {
     [{ n: 'a' }, { n: 'abcd' }, { n: 'bb' }],
     [{ kind: 'field', field: 'n' }],
   );
-  assert.equal(widths.n, 4 * 10 + 16);
+  const body = 4 * 10;
+  const content = Math.max(body, 1 * 10 + headerChromeNoDot);
+  assert.equal(widths.n, content + 16);
   assert.ok(widths.n < JSON_TABLE_COLUMN_MAX_PX);
 });
 
@@ -68,13 +72,41 @@ test('长文本不测量，列宽直接到 320', () => {
 test('测量结果本身超过内容区时也夹到 320', () => {
   const widths = collect([{ n: 'wide' }], [{ kind: 'field', field: 'n' }]);
   assert.equal(widths.n, JSON_TABLE_COLUMN_MAX_PX);
-  assert.deepEqual(measured, ['n', 'wide']);
+  assert.deepEqual(measured.toSorted(), ['n', 'wide'].toSorted());
 });
 
 test('表头比单元格更宽时取表头', () => {
   const widths = collect([{ abcd: 'a' }], [{ kind: 'field', field: 'abcd' }]);
-  assert.equal(widths.abcd, 4 * 10 + 16);
-  assert.deepEqual(measured, ['abcd', 'a']);
+  const content = Math.max(1 * 10, 4 * 10 + headerChromeNoDot);
+  assert.equal(widths.abcd, content + 16);
+  assert.deepEqual(measured.toSorted(), ['abcd', 'a'].toSorted());
+});
+
+test('窄列宽度计入表头筛选排序控件，避免控件被截断', () => {
+  const chrome = jsonTableColumnHeaderChromeContentPx(false);
+  assert.equal(chrome, 52);
+  const widths = collect(
+    [{ id: '1' }, { id: '2' }],
+    [{ kind: 'field', field: 'id' }],
+    () => 'none',
+  );
+  const headerBody = 2 * 10;
+  assert.equal(widths.id, headerBody + chrome + 16);
+});
+
+test('有状态点时表头 chrome 更宽', () => {
+  const withDot = jsonTableColumnHeaderChromeContentPx(true);
+  assert.equal(withDot, jsonTableColumnHeaderChromeContentPx(false) + 10);
+  resetMeasured();
+  const widths = collectJsonTableColumnWidths({
+    rows: [{ id: '1' }],
+    columns: [{ kind: 'field', field: 'id' }],
+    timeFormatForColumn: () => 'none',
+    columnHasSettings: () => true,
+    t: (key) => key,
+    font,
+  });
+  assert.equal(widths.id, 2 * 10 + withDot + 16);
 });
 
 test('相同文本只测量一次', () => {
@@ -82,12 +114,12 @@ test('相同文本只测量一次', () => {
     [{ col: 'repeat' }, { col: 'repeat' }, { col: 'repeat' }],
     [{ kind: 'field', field: 'col' }],
   );
-  assert.deepEqual(measured, ['col', 'repeat']);
+  assert.deepEqual(measured.toSorted(), ['col', 'repeat'].toSorted());
 });
 
-test('空列不报错，宽度只含内边距', () => {
+test('空列不报错，宽度至少容纳表头控件', () => {
   const widths = collect([{ '': '' }, { '': { nested: true } }], [{ kind: 'field', field: '' }]);
-  assert.equal(widths[''], 16);
+  assert.equal(widths[''], headerChromeNoDot + 16);
   assert.deepEqual(measured, []);
 });
 
@@ -97,7 +129,8 @@ test('同一输入连续测量结果稳定', () => {
   const first = collect(rows, columns);
   const second = collect(rows, columns);
   assert.deepEqual(first, second);
-  assert.equal(first.n, 4 * 10 + 16);
+  const content = Math.max(4 * 10, 1 * 10 + headerChromeNoDot);
+  assert.equal(first.n, content + 16);
 });
 
 test('时间格式按展示文本测量，而不是原始值', () => {

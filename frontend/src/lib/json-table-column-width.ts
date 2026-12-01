@@ -18,12 +18,21 @@ export const JSON_TABLE_COLUMN_CONTENT_MAX_PX =
  */
 const NARROW_CHAR_EM = 0.5;
 
+/** 表头筛选 / 排序 icon-xs 按钮宽（tailwind size-6）。 */
+const JSON_TABLE_HEADER_FILTER_SORT_BUTTON_PX = 24;
+/** `.json-table-header` 与表头名称行 `gap-1`。 */
+const JSON_TABLE_HEADER_GAP_PX = 4;
+/** 状态点 `size-1.5` 与名称行同 gap。 */
+const JSON_TABLE_HEADER_DOT_PX = 6;
+
 export type CollectJsonTableColumnWidthsInput = {
   rows: readonly Record<string, unknown>[];
   columns: readonly JsonTableColumnPlan[];
   timeFormatForColumn: (column: JsonTableColumnPlan) => JsonTimeFormat;
   t: (key: string) => string;
   font: string;
+  /** 表头是否显示时间格式 / 展平状态点（与 `jsonTableColumnHasSettings` 一致）。 */
+  columnHasSettings?: (column: JsonTableColumnPlan) => boolean;
 };
 
 function columnId(column: JsonTableColumnPlan): string {
@@ -82,7 +91,23 @@ export function resolveJsonTableMeasureFont(tableEl?: HTMLTableElement | null): 
 
 function canvasContext(): CanvasRenderingContext2D | null {
   if (typeof document === 'undefined') return null;
-  return document.createElement('canvas').getContext('2d');
+  if (typeof document.createElement !== 'function') return null;
+  const canvas = document.createElement('canvas');
+  if (!canvas || typeof canvas.getContext !== 'function') return null;
+  try {
+    return canvas.getContext('2d');
+  } catch {
+    return null;
+  }
+}
+
+export function jsonTableColumnHeaderChromeContentPx(columnHasDot: boolean): number {
+  let width =
+    JSON_TABLE_HEADER_FILTER_SORT_BUTTON_PX * 2 + JSON_TABLE_HEADER_GAP_PX;
+  if (columnHasDot) {
+    width += JSON_TABLE_HEADER_DOT_PX + JSON_TABLE_HEADER_GAP_PX;
+  }
+  return width;
 }
 
 /** 用离屏 canvas 测量单行文本宽度，不读取表格 DOM。 */
@@ -119,7 +144,7 @@ function columnContentWidth(
 export function collectJsonTableColumnWidths(
   input: CollectJsonTableColumnWidthsInput,
 ): Record<string, number> {
-  const { rows, columns, timeFormatForColumn, t, font } = input;
+  const { rows, columns, timeFormatForColumn, t, font, columnHasSettings } = input;
   const context = canvasContext();
   const measure = (text: string) => {
     if (!context) return 0;
@@ -130,8 +155,7 @@ export function collectJsonTableColumnWidths(
   const widths: Record<string, number> = {};
   for (const column of columns) {
     const texts = new Set<string>();
-    const header = columnHeaderLabel(column);
-    if (header) texts.add(header);
+    const headerLabel = columnHeaderLabel(column);
     const fieldKey = columnFieldKey(column);
     const timeFormat = timeFormatForColumn(column);
     for (const row of rows) {
@@ -143,7 +167,11 @@ export function collectJsonTableColumnWidths(
       );
       if (text) texts.add(text);
     }
-    const content = columnContentWidth(texts, font, measure);
+    const bodyContent = columnContentWidth(texts, font, measure);
+    const headerLabelContent = headerLabel ? Math.ceil(measure(headerLabel)) : 0;
+    const hasDot = columnHasSettings?.(column) ?? false;
+    const headerChrome = jsonTableColumnHeaderChromeContentPx(hasDot);
+    const content = Math.max(bodyContent, headerLabelContent + headerChrome);
     widths[columnId(column)] = Math.min(
       JSON_TABLE_COLUMN_MAX_PX,
       content + JSON_TABLE_CELL_PADDING_INLINE_PX * 2,
