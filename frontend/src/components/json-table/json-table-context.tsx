@@ -1,18 +1,23 @@
 import { createContext, useContext } from 'react';
 import type { createJsonTableExpansion } from '../../lib/json-table-expansion';
-import type { JsonTableSearchHit } from '../../lib/json-table-search';
 import type { JsonTableLayerStore } from './json-table-layer-store';
 import type { JsonTableSearchController } from './JsonTableSearchBar';
+
+export type JsonTableSearchHitRange = {
+  from: number;
+  to: number;
+  active: boolean;
+};
 
 export type JsonTablePreviewContextValue = {
   expansion: ReturnType<typeof createJsonTableExpansion>;
   layerStore: JsonTableLayerStore;
   search: JsonTableSearchController;
   viewport: HTMLElement | null;
-  registerRowIndex: (tablePath: string, rowId: string, rowIndex: number) => void;
-  scrollRowIntoView: (tablePath: string, rowId: string) => void;
-  scrollElementIntoView: (element: HTMLElement) => void;
-  activeHit: JsonTableSearchHit | null;
+  /** 注册该表的虚拟滚动定位函数，返回注销函数。 */
+  registerTableScroller: (tablePath: string, scrollToRow: (rowIndex: number) => void) => () => void;
+  /** 按单元格 key 取出全部命中片段，用于高亮（含当前命中）。 */
+  searchHitRanges: (key: string) => JsonTableSearchHitRange[];
   t: (key: string, options?: Record<string, unknown>) => string;
 };
 

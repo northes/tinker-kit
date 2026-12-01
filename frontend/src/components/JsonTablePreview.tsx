@@ -1,13 +1,18 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Columns } from '@phosphor-icons/react';
-import { createJsonTableExpansion } from '../lib/json-table-expansion';
+import { createJsonTableExpansion, jsonTableExpandPathFrame } from '../lib/json-table-expansion';
 import {
+  jsonTableSearchHitCellKey,
   searchJsonTablePreview,
+  type JsonTableSearchContext,
   type JsonTableSearchHit,
   type JsonTableSearchOptions,
 } from '../lib/json-table-search';
 import { createJsonTableLayerStore } from './json-table/json-table-layer-store';
-import { JsonTablePreviewContext } from './json-table/json-table-context';
+import {
+  JsonTablePreviewContext,
+  type JsonTableSearchHitRange,
+} from './json-table/json-table-context';
 import { JsonTableSearchBar, type JsonTableSearchController } from './json-table/JsonTableSearchBar';
 import { JsonObjectArrayTable } from './json-table/JsonObjectArrayTable';
 import { JsonKeyValueTable } from './json-table/JsonKeyValueTable';
@@ -146,7 +151,7 @@ export function JsonTablePreview({
   const [expansion] = useState(createJsonTableExpansion);
   const [layerStore] = useState(createJsonTableLayerStore);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
-  const rowIndexMap = useRef(new Map<string, Map<string, number>>());
+  const tableScrollers = useRef(new Map<string, (rowIndex: number) => void>());
 
   const [searchOptions, setSearchOptions] = useState<JsonTableSearchOptions>({
     search: '',
@@ -160,32 +165,80 @@ export function JsonTablePreview({
     () => layerStore.getRevision(),
   );
 
-  const setSearchPatch = useCallback((patch: Partial<JsonTableSearchOptions>) => {
-    setSearchOptions((current) => ({ ...current, ...patch }));
-    setCurrentIndex(-1);
-  }, []);
-
-  const searchResult = useMemo(
-    () =>
-      searchJsonTablePreview(value, searchOptions, {
-        t,
-        timeForTable: (tablePath, fieldKey) =>
-          layerStore.timeFormatForColumn(tablePath, fieldKey ?? '', fieldKey),
-        flattenedForTable: (tablePath) => layerStore.flattenedFieldsForTable(tablePath),
-      }),
-    [value, searchOptions, t, layerStore, layerRevision],
+  const searchContext = useMemo<JsonTableSearchContext>(
+    () => ({
+      t,
+      timeForTable: (tablePath, fieldKey) =>
+        layerStore.timeFormatForColumn(tablePath, fieldKey ?? '', fieldKey),
+      timeForColumn: (tablePath, columnId, fieldKey) =>
+        layerStore.timeFormatForColumn(tablePath, columnId, fieldKey),
+      flattenedForTable: (tablePath) => layerStore.flattenedFieldsForTable(tablePath),
+      layerForTable: (tablePath) => {
+        const layer = layerStore.getLayer(tablePath);
+        return {
+          sorting: layer.sorting,
+          columnFilters: layer.columnFilters,
+          columnVisibility: layer.columnVisibility,
+        };
+      },
+    }),
+    [layerRevision, layerStore, t],
   );
 
-  const activeHit: JsonTableSearchHit | null =
-    currentIndex >= 0 && currentIndex < searchResult.hits.length
-      ? searchResult.hits[currentIndex]!
-      : null;
+  const setSearchPatch = useCallback(
+    (patch: Partial<JsonTableSearchOptions>) => {
+      const next = { ...searchOptions, ...patch };
+      if (
+        next.search === searchOptions.search &&
+        next.caseSensitive === searchOptions.caseSensitive &&
+        next.regexp === searchOptions.regexp &&
+        next.wholeWord === searchOptions.wholeWord
+      ) {
+        return;
+      }
+      setSearchOptions(next);
+      setCurrentIndex(-1);
+    },
+    [searchOptions],
+  );
 
-  const registerRowIndex = useCallback((tablePath: string, rowId: string, rowIndex: number) => {
-    const table = rowIndexMap.current.get(tablePath) ?? new Map();
-    table.set(rowId, rowIndex);
-    rowIndexMap.current.set(tablePath, table);
-  }, []);
+  const searchResult = useMemo(
+    () => searchJsonTablePreview(value, searchOptions, searchContext),
+    [searchContext, searchOptions, value],
+  );
+
+  const hitRanges = useMemo(() => {
+    const ranges = new Map<string, JsonTableSearchHitRange[]>();
+    searchResult.hits.forEach((hit, index) => {
+      const key = jsonTableSearchHitCellKey(hit);
+      const range: JsonTableSearchHitRange = {
+        from: hit.matchFrom,
+        to: hit.matchTo,
+        active: index === currentIndex,
+      };
+      const existing = ranges.get(key);
+      if (existing) existing.push(range);
+      else ranges.set(key, [range]);
+    });
+    return ranges;
+  }, [currentIndex, searchResult.hits]);
+
+  const searchHitRanges = useCallback(
+    (key: string) => hitRanges.get(key) ?? [],
+    [hitRanges],
+  );
+
+  const registerTableScroller = useCallback(
+    (tablePath: string, scrollToRow: (rowIndex: number) => void) => {
+      tableScrollers.current.set(tablePath, scrollToRow);
+      return () => {
+        if (tableScrollers.current.get(tablePath) === scrollToRow) {
+          tableScrollers.current.delete(tablePath);
+        }
+      };
+    },
+    [],
+  );
 
   const scrollElementIntoView = useCallback(
     (element: HTMLElement) => {
@@ -205,30 +258,38 @@ export function JsonTablePreview({
     [viewport],
   );
 
-  const scrollRowIntoView = useCallback(
-    (tablePath: string, rowId: string) => {
-      const selector = `[data-table-path="${CSS.escape(tablePath)}"] tr[data-row-index="${rowId}"]`;
-      const el = viewport?.querySelector(selector) as HTMLElement | null;
-      if (el) scrollElementIntoView(el);
-    },
-    [scrollElementIntoView, viewport],
-  );
-
   const focusHit = useCallback(
     (hit: JsonTableSearchHit) => {
       for (const path of hit.expandPaths) expansion.ensureExpanded(path);
-      requestAnimationFrame(() => {
-        if (hit.keyPath) {
-          const el = viewport?.querySelector(
-            `[data-search-path="${CSS.escape(hit.keyPath)}"]`,
-          ) as HTMLElement | null;
-          if (el) scrollElementIntoView(el);
+      const frames: { tablePath: string; rowIndex: number }[] = [];
+      const seen = new Set<string>();
+      const pushFrame = (tablePath: string, rowIndex: number) => {
+        if (rowIndex < 0) return;
+        const key = tablePath + "\0" + String(rowIndex);
+        if (seen.has(key)) return;
+        seen.add(key);
+        frames.push({ tablePath, rowIndex });
+      };
+      for (const path of hit.expandPaths) {
+        const frame = jsonTableExpandPathFrame(path);
+        if (frame) pushFrame(frame.tablePath, frame.rowIndex);
+      }
+      pushFrame(hit.tablePath, hit.rowIndex);
+      const selector = '[data-search-path="' + CSS.escape(hit.cellPath) + '"]';
+      let attempts = 0;
+      const reveal = () => {
+        for (const frame of frames) tableScrollers.current.get(frame.tablePath)?.(frame.rowIndex);
+        const element = viewport?.querySelector(selector);
+        if (element instanceof HTMLElement) {
+          scrollElementIntoView(element);
           return;
         }
-        if (hit.rowIndex >= 0) scrollRowIntoView(hit.tablePath, String(hit.rowIndex));
-      });
+        attempts += 1;
+        if (attempts < 8) requestAnimationFrame(reveal);
+      };
+      requestAnimationFrame(reveal);
     },
-    [expansion, scrollElementIntoView, scrollRowIntoView, viewport],
+    [expansion, scrollElementIntoView, viewport],
   );
 
   const goNext = useCallback(() => {
@@ -252,6 +313,32 @@ export function JsonTablePreview({
     });
   }, [focusHit, searchResult.hits]);
 
+  const prepareNavigation = useCallback(
+    (direction: 'next' | 'prev', patch?: Partial<JsonTableSearchOptions>) => {
+      const nextOptions = { ...searchOptions, ...patch };
+      const changed =
+        nextOptions.search !== searchOptions.search ||
+        nextOptions.caseSensitive !== searchOptions.caseSensitive ||
+        nextOptions.regexp !== searchOptions.regexp ||
+        nextOptions.wholeWord !== searchOptions.wholeWord;
+      if (!changed) {
+        if (direction === 'next') goNext();
+        else goPrevious();
+        return;
+      }
+      const result = searchJsonTablePreview(value, nextOptions, searchContext);
+      setSearchOptions(nextOptions);
+      if (result.hits.length === 0) {
+        setCurrentIndex(-1);
+        return;
+      }
+      const index = direction === 'next' ? 0 : result.hits.length - 1;
+      setCurrentIndex(index);
+      focusHit(result.hits[index]!);
+    },
+    [focusHit, goNext, goPrevious, searchContext, searchOptions, value],
+  );
+
   const searchController: JsonTableSearchController = useMemo(
     () => ({
       options: searchOptions,
@@ -261,11 +348,13 @@ export function JsonTablePreview({
       currentIndex,
       goNext,
       goPrevious,
+      prepareNavigation,
     }),
     [
       currentIndex,
       goNext,
       goPrevious,
+      prepareNavigation,
       searchOptions,
       searchResult.capped,
       searchResult.hits,
@@ -279,23 +368,11 @@ export function JsonTablePreview({
       layerStore,
       search: searchController,
       viewport,
-      registerRowIndex,
-      scrollRowIntoView,
-      scrollElementIntoView,
-      activeHit,
+      registerTableScroller,
+      searchHitRanges,
       t,
     }),
-    [
-      activeHit,
-      expansion,
-      layerStore,
-      registerRowIndex,
-      scrollElementIntoView,
-      scrollRowIntoView,
-      searchController,
-      t,
-      viewport,
-    ],
+    [expansion, layerStore, registerTableScroller, searchController, searchHitRanges, t, viewport],
   );
 
   if (!active) return null;

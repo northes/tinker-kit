@@ -234,7 +234,7 @@
     "tableFilter": "筛选",
     "tableFilterClear": "清除筛选",
     "tableFilterContains": "包含子串…",
-    "tableFilterContainsHint": "输入要包含的子串（不区分大小写）：",
+    "tableFilterContainsHint": "包含子串，不区分大小写",
     "schemaPreview": "Schema 预览",
     "schemaPreviewOn": "关闭 Schema 预览",
     "schemaPreviewTitle": "Schema 结构",
@@ -2111,7 +2111,8 @@
     "wholeWord": "全字匹配",
     "toggleReplace": "显示替换",
     "noResults": "无结果",
-    "matches": "{{current}}/{{total}}{{suffix}}"
+    "matches": "{{current}}/{{total}}{{suffix}}",
+    "hitTotal": "{{total}}{{suffix}}"
   },
   "errors": {
     "common": {

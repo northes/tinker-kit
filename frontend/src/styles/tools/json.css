@@ -162,6 +162,10 @@
   vertical-align: bottom;
   white-space: nowrap;
 }
+/* 有命中时仍限 44ch，只把命中滚进可见区。ellipsis 会让滚动失效，且不出现格内滚动条。 */
+.json-table-leaf-text.json-table-leaf-hit {
+  text-overflow: clip;
+}
 .json-table-data
   tbody
   td:not(.json-table-collapsible):not(.json-table-row-index-cell):not(:has(.json-table-leaf-text)) {

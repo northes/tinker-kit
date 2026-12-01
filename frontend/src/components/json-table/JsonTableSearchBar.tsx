@@ -11,6 +11,11 @@ export type JsonTableSearchController = {
   currentIndex: number;
   goNext: () => void;
   goPrevious: () => void;
+  /** 提交查找后跳转。查询变了就等新结果，没变则沿当前命中移动。 */
+  prepareNavigation: (
+    direction: 'next' | 'prev',
+    patch?: Partial<JsonTableSearchOptions>,
+  ) => void;
 };
 
 type TFunc = (key: string, opts?: Record<string, unknown>) => string;
@@ -24,7 +29,8 @@ export function JsonTableSearchBar({
   controller: JsonTableSearchController;
   onClose?: () => void;
 }) {
-  const { options, setOptions, hits, capped, currentIndex, goNext, goPrevious } = controller;
+  const { options, setOptions, hits, capped, currentIndex, goNext, goPrevious, prepareNavigation } =
+    controller;
   const [draft, setDraft] = useState(options.search);
   useEffect(() => {
     setDraft(options.search);
@@ -33,10 +39,15 @@ export function JsonTableSearchBar({
   const countLabel = useMemo(() => {
     if (!draft.trim()) return '';
     if (hits.length === 0) return t('searchPanel.noResults');
-    const current = currentIndex >= 0 ? currentIndex + 1 : 0;
     const suffix = capped ? '+' : '';
-    return t('searchPanel.matches', { current, total: hits.length, suffix });
+    if (currentIndex < 0) return t('searchPanel.hitTotal', { total: hits.length, suffix });
+    return t('searchPanel.matches', {
+      current: currentIndex + 1,
+      total: hits.length,
+      suffix,
+    });
   }, [capped, currentIndex, draft, hits.length, t]);
+  const navigationDisabled = !draft.trim() || hits.length === 0;
 
   const commitSearch = useCallback(() => {
     setOptions({ search: draft });
@@ -51,9 +62,7 @@ export function JsonTableSearchBar({
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault();
-            commitSearch();
-            if (event.shiftKey) goPrevious();
-            else goNext();
+            prepareNavigation(event.shiftKey ? 'prev' : 'next', { search: draft });
           }
         }}
         onBlur={commitSearch}
@@ -63,10 +72,10 @@ export function JsonTableSearchBar({
       <span className="json-table-search-count min-w-[4.5rem] text-center font-mono text-xs text-muted-foreground" aria-live="polite">
         {countLabel}
       </span>
-      <Button type="button" variant="ghost" size="icon-sm" title={t('searchPanel.previous')} aria-label={t('searchPanel.previous')} onClick={goPrevious}>
+      <Button type="button" variant="ghost" size="icon-sm" title={t('searchPanel.previous')} aria-label={t('searchPanel.previous')} disabled={navigationDisabled} onClick={goPrevious}>
         <CaretLeft weight="regular" />
       </Button>
-      <Button type="button" variant="ghost" size="icon-sm" title={t('searchPanel.next')} aria-label={t('searchPanel.next')} onClick={goNext}>
+      <Button type="button" variant="ghost" size="icon-sm" title={t('searchPanel.next')} aria-label={t('searchPanel.next')} disabled={navigationDisabled} onClick={goNext}>
         <CaretRight weight="regular" />
       </Button>
       <Button

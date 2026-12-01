@@ -1,8 +1,4 @@
-import type {
-  ColumnFiltersState,
-  SortingState,
-  VisibilityState,
-} from '@tanstack/react-table';
+import type { SortingState, VisibilityState } from '@tanstack/react-table';
 import type { JsonTimeFormat } from '../../lib/json-time-format';
 import type { JsonTableColumnFilterState } from '../../lib/json-table-filter';
 
@@ -89,9 +85,9 @@ export type JsonTableLayerStore = ReturnType<typeof createJsonTableLayerStore>;
 
 /** 列是否有非默认设置（圆点） */
 export function jsonTableColumnHasSettings(
-  tablePath: string,
   columnId: string,
   fieldKey: string | undefined,
+  flattenField: string | undefined,
   layer: JsonTableLayerSnapshot,
 ): boolean {
   if (layer.sorting.some((s) => s.id === columnId)) return true;
@@ -100,6 +96,6 @@ export function jsonTableColumnHasSettings(
     layer.columnTimeFormats[columnId] ??
     (fieldKey ? layer.columnTimeFormats[fieldKey] : undefined);
   if (tf && tf !== 'none') return true;
-  if (fieldKey && layer.flattenedFields.has(fieldKey)) return true;
+  if (flattenField && layer.flattenedFields.has(flattenField)) return true;
   return false;
 }

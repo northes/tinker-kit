@@ -30,3 +30,23 @@ export function createJsonTableExpansion() {
 export function jsonTableChildPath(parent: string, key: string | number): string {
   return `${parent}/${String(key).replace(/~/g, '~0').replace(/\//g, '~1')}`;
 }
+
+export type JsonTableExpandFrame = {
+  tablePath: string;
+  rowIndex: number;
+};
+
+/**
+ * 把展开路径 `<tablePath>/<rowIndex>/<cellKey>` 拆回所属表格与行下标，
+ * 供虚拟滚动按外层到内层的顺序定位。
+ */
+export function jsonTableExpandPathFrame(path: string): JsonTableExpandFrame | null {
+  if (!path.startsWith('/')) return null;
+  // 字面 `/` 在路径里已转义为 `~1`，所以可以直接按 `/` 切分并保留转义片段。
+  const segments = path.slice(1).split('/');
+  if (segments.length < 2) return null;
+  const rowIndex = Number(segments[segments.length - 2]);
+  if (!Number.isInteger(rowIndex) || rowIndex < 0) return null;
+  const tableSegments = segments.slice(0, -2);
+  return { tablePath: tableSegments.length ? `/${tableSegments.join('/')}` : '', rowIndex };
+}

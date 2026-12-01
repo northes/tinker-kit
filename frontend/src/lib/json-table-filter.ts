@@ -1,5 +1,5 @@
-import type { JsonTimeFormat } from './json-time-format';
-import { formatJsonTimeValue } from './json-time-format';
+import type { JsonTimeFormat } from './json-time-format.ts';
+import { formatJsonTimeValue } from './json-time-format.ts';
 
 export type JsonTableValueFilter =
   | { kind: 'values'; values: string[] }

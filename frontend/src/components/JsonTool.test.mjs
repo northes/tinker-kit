@@ -161,7 +161,7 @@ test('预览组件在 active 为 false 时不渲染', () => {
   ).outputText;
   const context = {
     React: { createElement },
-    useState: (init) => [init()],
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
     useCallback: (cb) => cb,
     useMemo: (factory) => factory(),
     useRef: (init) => ({ current: init }),

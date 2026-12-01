@@ -232,7 +232,7 @@
     "tableFilter": "Filter",
     "tableFilterClear": "Clear filter",
     "tableFilterContains": "Contains…",
-    "tableFilterContainsHint": "Substring to match (case-insensitive):",
+    "tableFilterContainsHint": "Contains substring, case-insensitive",
     "schemaPreview": "Schema preview",
     "schemaPreviewOn": "Close schema preview",
     "schemaPreviewTitle": "Schema structure",
@@ -2111,7 +2111,8 @@
     "wholeWord": "Whole word",
     "toggleReplace": "Toggle replace",
     "noResults": "No results",
-    "matches": "{{current}}/{{total}}{{suffix}}"
+    "matches": "{{current}}/{{total}}{{suffix}}",
+    "hitTotal": "{{total}}{{suffix}}"
   },
   "errors": {
     "common": {

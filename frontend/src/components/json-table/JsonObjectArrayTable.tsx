@@ -10,7 +10,7 @@ import {
   type VisibilityState,
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Fragment, useCallback, useMemo, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { jsonTableChildPath } from '../../lib/json-table-expansion';
 import {
   canPivotJsonTableField,
@@ -21,16 +21,15 @@ import {
 } from '../../lib/json-table-pivot';
 import {
   collectJsonTableDistinctDisplayValues,
-  jsonTableCellDisplayText,
   jsonTableFilterTest,
   type JsonTableColumnFilterState,
   type JsonTableValueFilter,
 } from '../../lib/json-table-filter';
-import { formatJsonTimeValue, JSON_TIME_FORMATS, type JsonTimeFormat } from '../../lib/json-time-format';
+import { JSON_TIME_FORMATS, type JsonTimeFormat } from '../../lib/json-time-format';
 import { isJsonTableTimeFieldKey } from '../../lib/json-table-time-field';
-import { jsonTableSortingFn } from '../../lib/json-table-sort';
+import { jsonTableSortingFn, jsonTableSortableValue } from '../../lib/json-table-sort';
 
-import { Button } from '../ui/button';
+import { Input } from '../ui/input';
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -75,8 +74,39 @@ function tanStackToFilterState(filters: ColumnFiltersState): JsonTableColumnFilt
   return out;
 }
 
+function ColumnTextFilter({
+  value,
+  label,
+  placeholder,
+  onChange,
+}: {
+  value: string;
+  label: string;
+  placeholder: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div
+      className="px-2 pb-1.5 pt-1"
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') event.stopPropagation();
+      }}
+    >
+      <Input
+        value={value}
+        aria-label={label}
+        placeholder={placeholder}
+        className="h-7 font-mono text-xs"
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </div>
+  );
+}
+
 export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = false }: Props) {
-  const { layerStore, search, viewport, registerRowIndex, activeHit, t } = useJsonTablePreviewContext();
+  const { layerStore, viewport, registerTableScroller, t } = useJsonTablePreviewContext();
 
   const subscribeLayer = useCallback(
     (listener: () => void) => layerStore.subscribeTable(tablePath, listener),
@@ -85,6 +115,8 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
   const layerSnapshot = useSyncExternalStore(subscribeLayer, () => layerStore.getLayer(tablePath));
 
   const flattenedFields = layerSnapshot.flattenedFields;
+  const [openColumnId, setOpenColumnId] = useState<string | null>(null);
+
   const columnPlan = useMemo(
     () => planJsonTableColumns(rows, flattenedFields),
     [rows, flattenedFields],
@@ -115,7 +147,8 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
       const columnId = columnPlanId(plan);
       const fieldKey = plan.kind === 'field' ? plan.field : plan.fieldKey;
       const cellPathKey = plan.kind === 'field' ? plan.field : plan.arrayField;
-      const accessorFn = (row: Record<string, unknown>) => getJsonTableCellValue(row, plan);
+      const accessorFn = (row: Record<string, unknown>) =>
+        jsonTableSortableValue(getJsonTableCellValue(row, plan));
       defs.push({
         id: columnId,
         accessorFn,
@@ -213,6 +246,16 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
       ? virtualizer.getTotalSize() - virtualRows[virtualRows.length - 1]!.end
       : 0;
 
+  useEffect(
+    () =>
+      registerTableScroller(tablePath, (rowIndex) => {
+        const visualIndex = modelRows.findIndex((row) => row.index === rowIndex);
+        if (visualIndex < 0) return;
+        virtualizer.scrollToIndex(visualIndex, { align: 'center' });
+      }),
+    [modelRows, registerTableScroller, tablePath, virtualizer],
+  );
+
   const applyLayerPatch = useCallback(
     (patch: Parameters<typeof layerStore.updateLayer>[1]) => layerStore.updateLayer(tablePath, patch),
     [layerStore, tablePath],
@@ -229,7 +272,12 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
     const fieldKey = meta.fieldKey;
     const fieldName = plan.kind === 'field' ? plan.field : plan.arrayField;
     const isPivot = plan.kind === 'pivot';
-    const showDot = jsonTableColumnHasSettings(tablePath, columnId, fieldKey, layerSnapshot);
+    const showDot = jsonTableColumnHasSettings(
+      columnId,
+      fieldKey,
+      isPivot ? fieldName : undefined,
+      layerSnapshot,
+    );
     const sortDir = layerSnapshot.sorting.find((s) => s.id === columnId)?.desc;
     const rawValues = rows.map((row) => getJsonTableCellValue(row, plan));
     const enumChoices = collectJsonTableDistinctDisplayValues(
@@ -241,8 +289,23 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
     const currentFilter = layerSnapshot.columnFilters[columnId];
 
     return (
-      <ContextMenu>
-        <ContextMenuTrigger className="inline-flex max-w-full items-center gap-1">
+      <ContextMenu
+        open={openColumnId === columnId}
+        onOpenChange={(open) => setOpenColumnId(open ? columnId : null)}
+      >
+        <ContextMenuTrigger
+          className="inline-flex max-w-full items-center gap-1"
+          tabIndex={0}
+          role="button"
+          aria-haspopup="menu"
+          aria-expanded={openColumnId === columnId}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
+              event.preventDefault();
+              setOpenColumnId(columnId);
+            }
+          }}
+        >
           {showDot ? <span className="json-table-col-dot size-1.5 shrink-0 rounded-full bg-primary" aria-hidden /> : null}
           <span className="truncate">{headerLabel}</span>
         </ContextMenuTrigger>
@@ -340,18 +403,17 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
                   );
                 })
               ) : (
-                <ContextMenuItem
-                  onSelect={() => {
-                    const query = window.prompt(t('jsonTool.tableFilterContainsHint'));
-                    if (query === null) return;
+                <ColumnTextFilter
+                  value={currentFilter?.kind === 'contains' ? currentFilter.query : ''}
+                  label={t('jsonTool.tableFilterContains')}
+                  placeholder={t('jsonTool.tableFilterContainsHint')}
+                  onChange={(query) => {
                     const filters = { ...layerSnapshot.columnFilters };
                     if (query.trim()) filters[columnId] = { kind: 'contains', query };
                     else delete filters[columnId];
                     applyLayerPatch({ columnFilters: filters });
                   }}
-                >
-                  {t('jsonTool.tableFilterContains')}
-                </ContextMenuItem>
+                />
               )}
               <ContextMenuSeparator />
               <ContextMenuItem
@@ -400,8 +462,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
         ) : null}
         {virtualRows.map((virtualRow) => {
           const row = modelRows[virtualRow.index]!;
-          registerRowIndex(tablePath, row.id, row.index);
-          const stripe = row.index % 2 === 1;
+          const stripe = virtualRow.index % 2 === 1;
           return (
             <TableRow
               key={row.id}

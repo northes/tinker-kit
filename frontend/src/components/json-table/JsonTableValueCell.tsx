@@ -1,8 +1,15 @@
-import { useCallback, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { CaretDown, CaretRight } from '@phosphor-icons/react';
 import { formatJsonTimeValue } from '../../lib/json-time-format';
 import { jsonTableCellDisplayText } from '../../lib/json-table-filter';
-import { splitSearchHighlight } from '../../lib/json-table-search';
+import { jsonTableSearchHitCellKey, splitSearchHighlights } from '../../lib/json-table-search';
 import { Button } from '../ui/button';
 import { TableCell } from '../ui/table';
 import { useJsonTablePreviewContext } from './json-table-context';
@@ -26,35 +33,53 @@ function leafTitle(value: unknown, formatted: string | null): string | undefined
   return undefined;
 }
 
+/** 与未搜索时同一套类型着色，高亮重建内容时不能丢掉。 */
+function leafTypeClass(value: unknown, formatted: string | null): string {
+  if (value === null) return 'json-table-null';
+  if (formatted !== null) return '';
+  if (typeof value === 'string') return 'json-table-string';
+  if (typeof value === 'boolean') return 'json-table-boolean';
+  if (typeof value === 'number') return 'json-table-number';
+  return 'text-muted-foreground';
+}
+
+/** 把当前命中（还没跳转时取第一处）滚进 44ch 可见区，不改叶子宽度。 */
+function alignLeafSearchHit(root: HTMLElement) {
+  const mark =
+    root.querySelector<HTMLElement>('.json-table-search-mark.is-active') ??
+    root.querySelector<HTMLElement>('.json-table-search-mark');
+  if (!mark || root.clientWidth === 0) return;
+  const rootRect = root.getBoundingClientRect();
+  const markRect = mark.getBoundingClientRect();
+  const visible =
+    markRect.left >= rootRect.left - 0.5 && markRect.right <= rootRect.right + 0.5;
+  if (!visible) root.scrollLeft += markRect.left - rootRect.left;
+}
+
 function ScalarDisplay({
   value,
+  path,
   fieldKey,
   columnId,
   tablePath,
   rowIndex,
 }: {
   value: unknown;
+  path: string;
   fieldKey?: string;
   columnId?: string;
   tablePath: string;
   rowIndex?: number;
 }) {
-  const { layerStore, search, activeHit, t } = useJsonTablePreviewContext();
+  const { layerStore, searchHitRanges, t } = useJsonTablePreviewContext();
   const subscribe = useCallback(
     (listener: () => void) => layerStore.subscribeTable(tablePath, listener),
     [layerStore, tablePath],
   );
-  const layer = useSyncExternalStore(subscribe, () => layerStore.getLayer(tablePath));
+  useSyncExternalStore(subscribe, () => layerStore.getLayer(tablePath));
   const timeFormat = layerStore.timeFormatForColumn(tablePath, columnId ?? '', fieldKey);
   const formatted = formatJsonTimeValue(fieldKey, value, timeFormat);
   const displayText = jsonTableCellDisplayText(value, fieldKey, timeFormat, t);
-
-  const isActiveHit =
-    activeHit &&
-    activeHit.tablePath === tablePath &&
-    activeHit.rowIndex === rowIndex &&
-    (activeHit.columnId === columnId ||
-      (activeHit.fieldKey !== undefined && fieldKey !== undefined && activeHit.fieldKey === fieldKey));
 
   let body: ReactNode;
   if (value === null) {
@@ -77,20 +102,48 @@ function ScalarDisplay({
     );
   }
 
-  if (
-    isActiveHit &&
-    activeHit.text === displayText &&
-    search.options.search &&
-    displayText
-  ) {
-    const parts = splitSearchHighlight(displayText, activeHit.matchFrom, activeHit.matchTo);
+  const hitRanges = searchHitRanges(
+    jsonTableSearchHitCellKey({
+      tablePath,
+      rowIndex: rowIndex ?? -1,
+      columnId,
+      cellPath: path,
+    }),
+  );
+  const leafRef = useRef<HTMLSpanElement>(null);
+  const hitKey = hitRanges
+    .map((range) => `${range.from}-${range.to}-${range.active ? 1 : 0}`)
+    .join('|');
+  useLayoutEffect(() => {
+    const root = leafRef.current;
+    if (!root) return;
+    alignLeafSearchHit(root);
+  }, [hitKey, displayText]);
+
+  if (hitRanges.length > 0 && displayText) {
+    const segments = splitSearchHighlights(displayText, hitRanges);
+    const typeClass = leafTypeClass(value, formatted);
     body = (
-      <span className="json-table-leaf-text">
-        {parts.before}
-        <mark className="json-table-search-mark rounded-sm bg-primary/25 px-0.5 text-inherit">
-          {parts.match}
-        </mark>
-        {parts.after}
+      <span
+        ref={leafRef}
+        className={`json-table-leaf-text json-table-leaf-hit${typeClass ? ` ${typeClass}` : ''}`}
+      >
+        {segments.map((segment, index) =>
+          segment.match ? (
+            <mark
+              key={index}
+              className={
+                segment.active
+                  ? 'json-table-search-mark is-active rounded-sm bg-primary/35 px-0.5 text-inherit'
+                  : 'json-table-search-mark rounded-sm bg-primary/15 px-0.5 text-inherit'
+              }
+            >
+              {segment.text}
+            </mark>
+          ) : (
+            <span key={index}>{segment.text}</span>
+          ),
+        )}
       </span>
     );
   }
@@ -141,6 +194,7 @@ export function JsonTableValueCell({
       >
         <ScalarDisplay
           value={value}
+          path={searchPathAttr ?? path}
           fieldKey={fieldKey}
           columnId={columnId}
           tablePath={tablePath}

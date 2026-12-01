@@ -1,5 +1,5 @@
 import { jsonTableChildPath } from '../../lib/json-table-expansion';
-import { Table, TableBody, TableHead, TableHeader, TableRow } from '../ui/table';
+import { Table, TableBody, TableHead, TableRow } from '../ui/table';
 import { JsonTableValueCell } from './JsonTableValueCell';
 
 export function JsonKeyValueTable({
