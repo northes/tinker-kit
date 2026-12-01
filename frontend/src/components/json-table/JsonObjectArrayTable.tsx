@@ -19,8 +19,11 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
+  type CSSProperties,
   useSyncExternalStore,
 } from 'react';
 import { jsonTableChildPath } from '../../lib/json-table-expansion';
@@ -41,6 +44,10 @@ import {
 import { JSON_TIME_FORMATS, type JsonTimeFormat } from '../../lib/json-time-format';
 import { isJsonTableTimeFieldKey } from '../../lib/json-table-time-field';
 import { jsonTableSortingFn, jsonTableSortableValue } from '../../lib/json-table-sort';
+import {
+  collectJsonTableColumnWidths,
+  resolveJsonTableMeasureFont,
+} from '../../lib/json-table-column-width';
 
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
@@ -308,10 +315,72 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
     [rows, columnPlan],
   );
 
+  const tableElRef = useRef<HTMLTableElement | null>(null);
+  const [tableMeasureFont, setTableMeasureFont] = useState(() =>
+    typeof document !== 'undefined' ? resolveJsonTableMeasureFont() : '16px monospace',
+  );
+
+  const syncTableMeasureFont = useCallback(() => {
+    setTableMeasureFont((prev) => {
+      const next = resolveJsonTableMeasureFont(tableElRef.current);
+      return prev === next ? prev : next;
+    });
+  }, []);
+
+  const bindTableMeasureRef = useCallback(
+    (wrap: HTMLDivElement | null) => {
+      tableElRef.current =
+        wrap?.querySelector<HTMLTableElement>('[data-slot="table"].json-table-data') ?? null;
+      if (tableElRef.current) syncTableMeasureFont();
+    },
+    [syncTableMeasureFont],
+  );
+
+  useLayoutEffect(() => {
+    syncTableMeasureFont();
+  }, [syncTableMeasureFont, rows.length, columnPlan.length]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => syncTableMeasureFont());
+    observer.observe(root, { attributes: true, attributeFilter: ['style'] });
+    return () => observer.disconnect();
+  }, [syncTableMeasureFont]);
+
   const timeForColumn = useCallback(
     (columnId: string, fieldKey: string | undefined): JsonTimeFormat =>
       layerStore.timeFormatForColumn(tablePath, columnId, fieldKey),
     [layerStore, tablePath],
+  );
+
+  const columnWidths = useMemo(
+    () =>
+      collectJsonTableColumnWidths({
+        rows,
+        columns: columnPlan,
+        timeFormatForColumn: (column) =>
+          timeForColumn(
+            column.kind === 'field' ? column.field : column.header,
+            column.kind === 'field' ? column.field : column.fieldKey,
+          ),
+        t,
+        font: tableMeasureFont,
+      }),
+    [columnPlan, layerSnapshot.columnTimeFormats, rows, t, timeForColumn, tableMeasureFont],
+  );
+
+  const columnWidthStyle = useCallback(
+    (columnId: string): CSSProperties | undefined => {
+      const width = columnWidths[columnId];
+      if (width == null) return undefined;
+      return {
+        width,
+        minWidth: width,
+        maxWidth: width,
+      };
+    },
+    [columnWidths],
   );
 
   const columns = useMemo<ColumnDef<Record<string, unknown>>[]>(() => {
@@ -354,12 +423,13 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
             columnId={columnId}
             tablePath={tablePath}
             rowIndex={row.index}
+            columnWidthStyle={columnWidthStyle(columnId)}
           />
         ),
       });
     }
     return defs;
-  }, [columnPlan, numericKeys, tablePath, t, timeForColumn]);
+  }, [columnPlan, columnWidthStyle, numericKeys, tablePath, t, timeForColumn]);
 
   const onSortingChange = useCallback(
     (updater: SortingState | ((old: SortingState) => SortingState)) => {
@@ -457,7 +527,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
           onOpenChange={(open) => setOpenColumnId(open ? columnId : null)}
         >
           <ContextMenuTrigger
-            className="inline-flex max-w-full items-center gap-1"
+            className="inline-flex min-w-0 max-w-full items-center gap-1"
             tabIndex={0}
             role="button"
             aria-haspopup="menu"
@@ -475,7 +545,9 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
                 aria-hidden
               />
             ) : null}
-            <span className="truncate">{headerLabel}</span>
+            <span className="min-w-0 truncate" title={headerLabel}>
+              {headerLabel}
+            </span>
           </ContextMenuTrigger>
           <ContextMenuContent>
             <ContextMenuGroup>
@@ -609,6 +681,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
                       ? 'is-numeric'
                       : undefined
                   }
+                  style={column.id === '__rowIndex' ? undefined : columnWidthStyle(column.id)}
                   aria-sort={
                     sortDirection === 'asc'
                       ? 'ascending'
@@ -642,7 +715,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
   );
 
   const wrap = (
-    <div className="json-table-array-wrap" data-table-path={tablePath}>
+    <div ref={bindTableMeasureRef} className="json-table-array-wrap" data-table-path={tablePath}>
       {tableView}
     </div>
   );

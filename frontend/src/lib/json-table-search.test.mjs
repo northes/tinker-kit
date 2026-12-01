@@ -130,7 +130,7 @@ test('同一单元格的多个命中片段可以切段，当前命中单独标�
   ]);
 });
 
-test('列头圆点覆盖排序、筛选、非 none 时间格式和已展平字段', () => {
+test('列头圆点覆盖非 none 时间格式和已展平字段', () => {
   assert.equal(
     jsonTableColumnHasSettings(
       'name',
@@ -138,7 +138,7 @@ test('列头圆点覆盖排序、筛选、非 none 时间格式和已展平字�
       undefined,
       emptyLayer({ sorting: [{ id: 'name', desc: false }] }),
     ),
-    true,
+    false,
   );
   assert.equal(
     jsonTableColumnHasSettings(
@@ -147,7 +147,7 @@ test('列头圆点覆盖排序、筛选、非 none 时间格式和已展平字�
       undefined,
       emptyLayer({ columnFilters: { name: { kind: 'contains', query: 'a' } } }),
     ),
-    true,
+    false,
   );
   assert.equal(
     jsonTableColumnHasSettings(

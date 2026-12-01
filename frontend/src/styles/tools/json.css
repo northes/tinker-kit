@@ -82,6 +82,8 @@
 }
 .json-table-key-value,
 .json-table-data {
+  --json-table-column-max: 320px;
+  --json-table-column-content-max: 304px;
   width: max-content;
   min-width: 100%;
   font-size: 14px;
@@ -162,6 +164,11 @@
   vertical-align: bottom;
   white-space: nowrap;
 }
+.json-table-data .json-table-leaf-text {
+  display: block;
+  width: 100%;
+  max-width: var(--json-table-column-content-max);
+}
 /* 有命中时仍限 44ch，只把命中滚进可见区。ellipsis 会让滚动失效，且不出现格内滚动条。 */
 .json-table-leaf-text.json-table-leaf-hit {
   text-overflow: clip;
@@ -189,15 +196,20 @@
   cursor: pointer;
 }
 .json-table-nested {
-  min-width: 120px;
+  width: 100%;
+  min-width: 0;
+  max-width: var(--json-table-column-content-max);
   color: var(--muted-foreground);
 }
 .json-table-child {
   margin: 4px 0 2px;
   margin-inline-start: 4px;
+  max-width: 100%;
   padding: 6px 8px;
   border-radius: calc(var(--radius) - 4px);
   background: color-mix(in oklch, var(--muted) 45%, transparent);
+  overflow-x: auto;
+  overflow-y: visible;
 }
 .json-table-container-label {
   font-family: var(--font-mono);
@@ -219,7 +231,11 @@
 }
 .json-table-header {
   gap: 4px;
-  max-width: 100%;
+  width: 100%;
+  max-width: var(--json-table-column-content-max);
+}
+.json-table-header-actions {
+  flex-shrink: 0;
 }
 .json-table-header-actions > [data-active] {
   color: var(--foreground);

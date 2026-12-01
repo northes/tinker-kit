@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useSyncExternalStore,
+  type CSSProperties,
   type MouseEvent,
   type ReactNode,
 } from 'react';
@@ -164,6 +165,7 @@ export function JsonTableValueCell({
   tablePath,
   depth = 0,
   rowIndex,
+  columnWidthStyle,
   'data-search-path': searchPathAttr,
 }: {
   value: unknown;
@@ -174,6 +176,7 @@ export function JsonTableValueCell({
   tablePath: string;
   depth?: number;
   rowIndex?: number;
+  columnWidthStyle?: CSSProperties;
   'data-search-path'?: string;
 }) {
   const { expansion, layerStore, t } = useJsonTablePreviewContext();
@@ -189,6 +192,7 @@ export function JsonTableValueCell({
     return (
       <TableCell
         className={numeric && formattedTime === null ? 'is-numeric' : undefined}
+        style={columnWidthStyle}
         title={leafTitle(value, formattedTime)}
         data-search-path={searchPathAttr ?? path}
       >
@@ -216,7 +220,12 @@ export function JsonTableValueCell({
   };
 
   return (
-    <TableCell className="json-table-collapsible" onClick={toggle} data-search-path={searchPathAttr ?? path}>
+    <TableCell
+      className="json-table-collapsible"
+      style={columnWidthStyle}
+      onClick={toggle}
+      data-search-path={searchPathAttr ?? path}
+    >
       <div className="json-table-nested">
         <Button
           type="button"

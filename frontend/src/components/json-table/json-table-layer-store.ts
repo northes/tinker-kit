@@ -90,8 +90,6 @@ export function jsonTableColumnHasSettings(
   flattenField: string | undefined,
   layer: JsonTableLayerSnapshot,
 ): boolean {
-  if (layer.sorting.some((s) => s.id === columnId)) return true;
-  if (layer.columnFilters[columnId]) return true;
   const tf =
     layer.columnTimeFormats[columnId] ??
     (fieldKey ? layer.columnTimeFormats[fieldKey] : undefined);
