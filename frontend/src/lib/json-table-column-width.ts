@@ -2,11 +2,17 @@ import { jsonTableCellDisplayText } from './json-table-filter.ts';
 import { getJsonTableCellValue, type JsonTableColumnPlan } from './json-table-pivot.ts';
 import type { JsonTimeFormat } from './json-time-format.ts';
 
-/** 列总宽上限（含左右内边距）。 */
+/**
+ * 列总宽上限（含左右内边距）。
+ * 须与 json.css 的 `--json-table-column-max`（320px）保持一致。
+ */
 export const JSON_TABLE_COLUMN_MAX_PX = 320;
 /** 单元格单侧水平内边距，与 `.json-table-data` 的 padding-inline 一致。 */
 export const JSON_TABLE_CELL_PADDING_INLINE_PX = 8;
-/** 内容区上限：320 − 8 − 8。 */
+/**
+ * 内容区上限：320 − 8 − 8。
+ * 须与 json.css 的 `--json-table-column-content-max`（304px）保持一致。
+ */
 export const JSON_TABLE_COLUMN_CONTENT_MAX_PX =
   JSON_TABLE_COLUMN_MAX_PX - JSON_TABLE_CELL_PADDING_INLINE_PX * 2;
 
@@ -30,7 +36,13 @@ export type CollectJsonTableColumnWidthsInput = {
   columns: readonly JsonTableColumnPlan[];
   timeFormatForColumn: (column: JsonTableColumnPlan) => JsonTimeFormat;
   t: (key: string) => string;
+  /** 数据单元格字体（tbody td，等宽）。 */
   font: string;
+  /**
+   * 表头字段名字体（thead th，14px sans）。
+   * 缺省与 `font` 相同；有表格时传 `resolveJsonTableHeaderMeasureFont` 的结果。
+   */
+  headerFont?: string;
   /** 表头是否显示时间格式 / 展平状态点（与 `jsonTableColumnHasSettings` 一致）。 */
   columnHasSettings?: (column: JsonTableColumnPlan) => boolean;
 };
@@ -72,6 +84,22 @@ export function jsonTableMeasureFontFallback(size = '16px'): string {
 }
 
 /**
+ * 无 DOM / 无 `thead th` 时的表头测量字体。
+ * 与 `.json-table-data thead th` 的 14px、500、inherit sans 对齐；能读到根节点 font-family 时用它替代通用 sans-serif。
+ */
+export function jsonTableHeaderMeasureFontFallback(): string {
+  const generic = '500 14px sans-serif';
+  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return generic;
+  try {
+    const family = getComputedStyle(document.documentElement).fontFamily?.trim();
+    if (family) return `500 14px ${family}`;
+  } catch {
+    /* 测试桩或无样式环境下回退通用栈。 */
+  }
+  return generic;
+}
+
+/**
  * 读取表格单元格测量用字体（与 tbody td 实际渲染一致）。
  * 优先在已挂载的 `table.json-table-data` 上取计算样式：有数据行时用首个 `tbody td`（含 code-editor 字号），否则用 table。
  */
@@ -81,12 +109,30 @@ export function resolveJsonTableMeasureFont(tableEl?: HTMLTableElement | null): 
   if (tableEl) {
     const probe = tableEl.querySelector('tbody td') ?? tableEl;
     const font = getComputedStyle(probe).font;
-    if (font.trim()) return font;
+    if (font.trim()) return font.trim();
   }
 
   const rootStyle = getComputedStyle(document.documentElement);
   const size = rootStyle.getPropertyValue('--code-editor-font-size').trim() || '16px';
   return jsonTableMeasureFontFallback(size);
+}
+
+/**
+ * 读取表头字段名测量用字体（与 `table.json-table-data thead th` 一致）。
+ * 单元格正文仍用 `resolveJsonTableMeasureFont`，不要把等宽字号套到表头上。
+ */
+export function resolveJsonTableHeaderMeasureFont(tableEl?: HTMLTableElement | null): string {
+  if (typeof document === 'undefined') return jsonTableHeaderMeasureFontFallback();
+
+  if (tableEl) {
+    const probe = tableEl.querySelector('thead th');
+    if (probe) {
+      const font = getComputedStyle(probe).font.trim();
+      if (font) return font;
+    }
+  }
+
+  return jsonTableHeaderMeasureFontFallback();
 }
 
 function canvasContext(): CanvasRenderingContext2D | null {
@@ -137,21 +183,29 @@ function columnContentWidth(
   return content;
 }
 
+function measureWithFont(
+  context: CanvasRenderingContext2D | null,
+  text: string,
+  font: string,
+): number {
+  if (!context) return 0;
+  context.font = font;
+  const width = context.measureText(text).width;
+  return Number.isFinite(width) ? width : 0;
+}
+
 /**
  * 按全量行测量每列宽度。只看当前表的展示文本和表头字段名，容器单元格的展示文本为空，不参与。
+ * 单元格文本用 `font`，表头字段名用 `headerFont`（缺省同 `font`）。
  * 不读取筛选、排序后的行，也不扫描已渲染 DOM。
  */
 export function collectJsonTableColumnWidths(
   input: CollectJsonTableColumnWidthsInput,
 ): Record<string, number> {
   const { rows, columns, timeFormatForColumn, t, font, columnHasSettings } = input;
+  const headerFont = input.headerFont ?? font;
   const context = canvasContext();
-  const measure = (text: string) => {
-    if (!context) return 0;
-    context.font = font;
-    const width = context.measureText(text).width;
-    return Number.isFinite(width) ? width : 0;
-  };
+  const measure = (text: string) => measureWithFont(context, text, font);
   const widths: Record<string, number> = {};
   for (const column of columns) {
     const texts = new Set<string>();
@@ -168,7 +222,9 @@ export function collectJsonTableColumnWidths(
       if (text) texts.add(text);
     }
     const bodyContent = columnContentWidth(texts, font, measure);
-    const headerLabelContent = headerLabel ? Math.ceil(measure(headerLabel)) : 0;
+    const headerLabelContent = headerLabel
+      ? Math.ceil(measureWithFont(context, headerLabel, headerFont))
+      : 0;
     const hasDot = columnHasSettings?.(column) ?? false;
     const headerChrome = jsonTableColumnHeaderChromeContentPx(hasDot);
     const content = Math.max(bodyContent, headerLabelContent + headerChrome);

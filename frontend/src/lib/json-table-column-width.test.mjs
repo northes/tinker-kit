@@ -6,8 +6,10 @@ import {
   JSON_TABLE_MEASURE_FONT_MONO_FALLBACK,
   collectJsonTableColumnWidths,
   jsonTableColumnHeaderChromeContentPx,
+  jsonTableHeaderMeasureFontFallback,
   jsonTableMeasureFontFallback,
   measureJsonTableTextWidth,
+  resolveJsonTableHeaderMeasureFont,
   resolveJsonTableMeasureFont,
 } from './json-table-column-width.ts';
 
@@ -167,6 +169,91 @@ test('resolveJsonTableMeasureFont 无表格时回退为 code-editor 字号 + 明
       jsonTableMeasureFontFallback('18px'),
       `18px ${JSON_TABLE_MEASURE_FONT_MONO_FALLBACK}`,
     );
+  } finally {
+    globalThis.getComputedStyle = previousGetComputedStyle;
+  }
+});
+
+test('表头字段名按 headerFont 计宽，单元格文本仍按 font', () => {
+  const previousCreateElement = globalThis.document.createElement;
+  const headerFont = '500 14px sans-serif';
+  globalThis.document.createElement = () => ({
+    getContext() {
+      return {
+        font: '',
+        measureText(text) {
+          measured.push(text);
+          const px = String(this.font).includes('sans-serif') ? 8 : 10;
+          return { width: text.length * px };
+        },
+      };
+    },
+  });
+  try {
+    resetMeasured();
+    const widths = collectJsonTableColumnWidths({
+      rows: [{ name: 'abcd' }],
+      columns: [{ kind: 'field', field: 'name' }],
+      timeFormatForColumn: () => 'none',
+      t: (key) => key,
+      font,
+      headerFont,
+    });
+    const body = 4 * 10;
+    const headerLabel = 4 * 8 + headerChromeNoDot;
+    assert.equal(widths.name, Math.max(body, headerLabel) + 16);
+    assert.equal(measured.includes('name'), true);
+    assert.equal(measured.includes('abcd'), true);
+  } finally {
+    globalThis.document.createElement = previousCreateElement;
+    resetMeasured();
+  }
+});
+
+test('resolveJsonTableHeaderMeasureFont 无 thead th 时回退为 14px sans', () => {
+  const previousGetComputedStyle = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = () => ({
+    font: '',
+    getPropertyValue: () => '',
+  });
+  try {
+    assert.equal(resolveJsonTableHeaderMeasureFont(null), '500 14px sans-serif');
+    assert.equal(jsonTableHeaderMeasureFontFallback(), '500 14px sans-serif');
+    const table = { querySelector: () => null };
+    assert.equal(resolveJsonTableHeaderMeasureFont(table), '500 14px sans-serif');
+  } finally {
+    globalThis.getComputedStyle = previousGetComputedStyle;
+  }
+});
+
+test('resolveJsonTableHeaderMeasureFont 能读到根节点 font-family 时用它', () => {
+  const previousGetComputedStyle = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = () => ({
+    font: '',
+    fontFamily: 'Inter, sans-serif',
+    getPropertyValue: () => '',
+  });
+  try {
+    assert.equal(jsonTableHeaderMeasureFontFallback(), '500 14px Inter, sans-serif');
+  } finally {
+    globalThis.getComputedStyle = previousGetComputedStyle;
+  }
+});
+
+test('resolveJsonTableHeaderMeasureFont 优先读取 thead th 的 computed font', () => {
+  const previousGetComputedStyle = globalThis.getComputedStyle;
+  const thFont = '500 14px Inter, sans-serif';
+  const table = {
+    querySelector(selector) {
+      return selector === 'thead th' ? { tag: 'th' } : null;
+    },
+  };
+  globalThis.getComputedStyle = (el) => {
+    if (el?.tag === 'th') return { font: `  ${thFont}  `, getPropertyValue: () => '' };
+    return { font: '16px monospace', fontFamily: 'monospace', getPropertyValue: () => '' };
+  };
+  try {
+    assert.equal(resolveJsonTableHeaderMeasureFont(table), thFont);
   } finally {
     globalThis.getComputedStyle = previousGetComputedStyle;
   }

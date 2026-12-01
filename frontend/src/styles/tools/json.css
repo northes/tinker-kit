@@ -82,6 +82,7 @@
 }
 .json-table-key-value,
 .json-table-data {
+  /* 320 / 304 须与 json-table-column-width.ts 的 JSON_TABLE_COLUMN_MAX_PX / JSON_TABLE_COLUMN_CONTENT_MAX_PX 一致。 */
   --json-table-column-max: 320px;
   --json-table-column-content-max: 304px;
   width: max-content;
@@ -156,6 +157,7 @@
   font-family: var(--font-mono);
   font-size: var(--code-editor-font-size);
 }
+/* 键值表等非数据列叶子仍用 44ch。数据列由下方 .json-table-data 覆盖为 --json-table-column-content-max。 */
 .json-table-leaf-text {
   display: inline-block;
   max-width: 44ch;
@@ -169,7 +171,7 @@
   width: 100%;
   max-width: var(--json-table-column-content-max);
 }
-/* 有命中时仍限 44ch，只把命中滚进可见区。ellipsis 会让滚动失效，且不出现格内滚动条。 */
+/* 有命中时仍保持该叶子的宽度上限（数据列是 --json-table-column-content-max，其它叶子是 44ch），只把命中滚进可见区。ellipsis 会让滚动失效，且不出现格内滚动条。 */
 .json-table-leaf-text.json-table-leaf-hit {
   text-overflow: clip;
 }
@@ -195,16 +197,25 @@
   overflow: visible;
   cursor: pointer;
 }
+/* 固定列宽下不用 width:100%：百分比会因子像素进位，比单元格内容区略宽，裁掉嵌套子表最右列。
+   width:auto 按包含块铺满，max-width 仍受 --json-table-column-content-max 约束。
+   overflow-x:clip 挡住溢出，避免子表撑开外层列；横向滚动留在 .json-table-child。 */
 .json-table-nested {
-  width: 100%;
+  box-sizing: border-box;
+  width: auto;
   min-width: 0;
-  max-width: var(--json-table-column-content-max);
+  max-width: min(100%, var(--json-table-column-content-max));
+  overflow-x: clip;
+  overflow-y: visible;
   color: var(--muted-foreground);
 }
 .json-table-child {
+  box-sizing: border-box;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
   margin: 4px 0 2px;
   margin-inline-start: 4px;
-  max-width: 100%;
   padding: 6px 8px;
   border-radius: calc(var(--radius) - 4px);
   background: color-mix(in oklch, var(--muted) 45%, transparent);

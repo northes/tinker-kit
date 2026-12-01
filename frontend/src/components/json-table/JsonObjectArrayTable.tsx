@@ -46,6 +46,8 @@ import { isJsonTableTimeFieldKey } from '../../lib/json-table-time-field';
 import { jsonTableSortingFn, jsonTableSortableValue } from '../../lib/json-table-sort';
 import {
   collectJsonTableColumnWidths,
+  jsonTableHeaderMeasureFontFallback,
+  resolveJsonTableHeaderMeasureFont,
   resolveJsonTableMeasureFont,
 } from '../../lib/json-table-column-width';
 
@@ -319,10 +321,20 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
   const [tableMeasureFont, setTableMeasureFont] = useState(() =>
     typeof document !== 'undefined' ? resolveJsonTableMeasureFont() : '16px monospace',
   );
+  const [headerMeasureFont, setHeaderMeasureFont] = useState(() =>
+    typeof document !== 'undefined'
+      ? resolveJsonTableHeaderMeasureFont()
+      : jsonTableHeaderMeasureFontFallback(),
+  );
 
   const syncTableMeasureFont = useCallback(() => {
+    const table = tableElRef.current;
     setTableMeasureFont((prev) => {
-      const next = resolveJsonTableMeasureFont(tableElRef.current);
+      const next = resolveJsonTableMeasureFont(table);
+      return prev === next ? prev : next;
+    });
+    setHeaderMeasureFont((prev) => {
+      const next = resolveJsonTableHeaderMeasureFont(table);
       return prev === next ? prev : next;
     });
   }, []);
@@ -373,9 +385,11 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
           ),
         t,
         font: tableMeasureFont,
+        headerFont: headerMeasureFont,
       }),
     [
       columnPlan,
+      headerMeasureFont,
       layerSnapshot,
       layerSnapshot.columnTimeFormats,
       rows,
