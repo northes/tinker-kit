@@ -9,6 +9,11 @@ export type JsonTableLayerSnapshot = {
   flattenedFields: Set<string>;
   /** 列 id → 时间格式 */
   columnTimeFormats: Record<string, JsonTimeFormat>;
+  /**
+   * 列 id → 手动宽度（px）。缺省表示跟随自动测量。
+   * 只活在当前预览层，关闭预览时随层销毁，不持久化。
+   */
+  columnManualWidths: Record<string, number>;
 };
 
 function emptyLayer(): JsonTableLayerSnapshot {
@@ -18,6 +23,7 @@ function emptyLayer(): JsonTableLayerSnapshot {
     columnVisibility: {},
     flattenedFields: new Set(),
     columnTimeFormats: {},
+    columnManualWidths: {},
   };
 }
 
@@ -51,6 +57,8 @@ export function createJsonTableLayerStore() {
       if (patch.flattenedFields !== undefined) current.flattenedFields = new Set(patch.flattenedFields);
       if (patch.columnTimeFormats !== undefined)
         current.columnTimeFormats = { ...patch.columnTimeFormats };
+      if (patch.columnManualWidths !== undefined)
+        current.columnManualWidths = { ...patch.columnManualWidths };
       layers.set(tablePath, current);
       revision += 1;
       notify(tablePath);

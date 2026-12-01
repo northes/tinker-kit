@@ -15,6 +15,17 @@ export const JSON_TABLE_CELL_PADDING_INLINE_PX = 8;
  */
 export const JSON_TABLE_COLUMN_CONTENT_MAX_PX =
   JSON_TABLE_COLUMN_MAX_PX - JSON_TABLE_CELL_PADDING_INLINE_PX * 2;
+/**
+ * 手动拖动列宽下限。与端口列表 `MIN_COLUMN_WIDTH` 同为 56px。
+ * 手动宽度不设上限；自动测量仍封顶 `JSON_TABLE_COLUMN_MAX_PX`。
+ */
+export const JSON_TABLE_COLUMN_MIN_PX = 56;
+
+/** 把手动列宽夹到下限，不封顶。非有限数字回落到下限。 */
+export function clampJsonTableManualColumnWidth(width: number): number {
+  if (!Number.isFinite(width)) return JSON_TABLE_COLUMN_MIN_PX;
+  return Math.max(JSON_TABLE_COLUMN_MIN_PX, Math.round(width));
+}
 
 /**
  * 相对字号的窄字符下限。等宽字形通常宽于半个字号；

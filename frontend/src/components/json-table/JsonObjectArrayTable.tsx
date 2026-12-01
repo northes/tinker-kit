@@ -45,6 +45,9 @@ import { JSON_TIME_FORMATS, type JsonTimeFormat } from '../../lib/json-time-form
 import { isJsonTableTimeFieldKey } from '../../lib/json-table-time-field';
 import { jsonTableSortingFn, jsonTableSortableValue } from '../../lib/json-table-sort';
 import {
+  JSON_TABLE_CELL_PADDING_INLINE_PX,
+  JSON_TABLE_COLUMN_MIN_PX,
+  clampJsonTableManualColumnWidth,
   collectJsonTableColumnWidths,
   jsonTableHeaderMeasureFontFallback,
   resolveJsonTableHeaderMeasureFont,
@@ -89,8 +92,27 @@ type Props = {
   nested?: boolean;
 };
 
+const JSON_TABLE_COLUMN_RESIZE_STEP_PX = 16;
+
 function columnPlanId(column: JsonTableColumnPlan): string {
   return column.kind === 'field' ? column.field : column.header;
+}
+
+function jsonTableColumnWidthStyle(
+  width: number,
+  manual: boolean,
+): CSSProperties {
+  const style: CSSProperties = {
+    width,
+    minWidth: width,
+    maxWidth: width,
+  };
+  if (!manual) return style;
+  const contentMax = Math.max(0, width - JSON_TABLE_CELL_PADDING_INLINE_PX * 2);
+  return {
+    ...style,
+    '--json-table-col-content-max': `${contentMax}px`,
+  } as CSSProperties;
 }
 
 function filterStateToTanStack(state: JsonTableColumnFilterState): ColumnFiltersState {
@@ -390,8 +412,8 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
     [
       columnPlan,
       headerMeasureFont,
-      layerSnapshot,
       layerSnapshot.columnTimeFormats,
+      layerSnapshot.flattenedFields,
       rows,
       t,
       timeForColumn,
@@ -399,17 +421,34 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
     ],
   );
 
+  const manualWidths = layerSnapshot.columnManualWidths ?? {};
+  const resizeDrag = useRef<{ columnId: string; x: number; width: number } | null>(null);
+
+  const setColumnManualWidth = useCallback(
+    (columnId: string, width: number | null) => {
+      const next = { ...(layerStore.getLayer(tablePath).columnManualWidths ?? {}) };
+      if (width == null) {
+        if (next[columnId] == null) return;
+        delete next[columnId];
+      } else {
+        const clamped = clampJsonTableManualColumnWidth(width);
+        if (next[columnId] === clamped) return;
+        next[columnId] = clamped;
+      }
+      layerStore.updateLayer(tablePath, { columnManualWidths: next });
+    },
+    [layerStore, tablePath],
+  );
+
   const columnWidthStyle = useCallback(
     (columnId: string): CSSProperties | undefined => {
-      const width = columnWidths[columnId];
+      const manual = manualWidths[columnId];
+      const width =
+        manual != null ? clampJsonTableManualColumnWidth(manual) : columnWidths[columnId];
       if (width == null) return undefined;
-      return {
-        width,
-        minWidth: width,
-        maxWidth: width,
-      };
+      return jsonTableColumnWidthStyle(width, manual != null);
     },
-    [columnWidths],
+    [columnWidths, manualWidths],
   );
 
   const columns = useMemo<ColumnDef<Record<string, unknown>>[]>(() => {
@@ -702,13 +741,19 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
             {group.headers.map((header) => {
               const column = header.column;
               const sortDirection = column.getIsSorted();
+              const headerLabel = flexRender(column.columnDef.header, header.getContext()) as string;
+              const manual = manualWidths[column.id];
+              const effectiveWidth =
+                manual != null
+                  ? clampJsonTableManualColumnWidth(manual)
+                  : (columnWidths[column.id] ?? JSON_TABLE_COLUMN_MIN_PX);
               return (
                 <TableHead
                   key={header.id}
                   className={
                     column.id !== '__rowIndex' && numericKeys.has(column.id)
-                      ? 'is-numeric'
-                      : undefined
+                      ? 'relative is-numeric'
+                      : 'relative'
                   }
                   style={column.id === '__rowIndex' ? undefined : columnWidthStyle(column.id)}
                   aria-sort={
@@ -719,12 +764,65 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
                         : undefined
                   }
                 >
-                  {column.id === '__rowIndex'
-                    ? null
-                    : renderHeader(
-                        column,
-                        flexRender(column.columnDef.header, header.getContext()) as string,
-                      )}
+                  {column.id === '__rowIndex' ? null : (
+                    <>
+                      {renderHeader(column, headerLabel)}
+                      <span
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={t('jsonTool.tableResizeColumn', { column: headerLabel })}
+                        title={t('jsonTool.tableResizeColumnReset', { column: headerLabel })}
+                        aria-valuenow={effectiveWidth}
+                        aria-valuemin={JSON_TABLE_COLUMN_MIN_PX}
+                        aria-keyshortcuts="ArrowLeft ArrowRight"
+                        tabIndex={0}
+                        className="json-table-col-resize"
+                        onPointerDown={(event) => {
+                          if (event.button !== 0) return;
+                          event.stopPropagation();
+                          event.currentTarget.setPointerCapture(event.pointerId);
+                          resizeDrag.current = {
+                            columnId: column.id,
+                            x: event.clientX,
+                            width: effectiveWidth,
+                          };
+                        }}
+                        onPointerMove={(event) => {
+                          const start = resizeDrag.current;
+                          if (!start || start.columnId !== column.id) return;
+                          setColumnManualWidth(
+                            column.id,
+                            start.width + event.clientX - start.x,
+                          );
+                        }}
+                        onPointerUp={(event) => {
+                          if (resizeDrag.current?.columnId !== column.id) return;
+                          resizeDrag.current = null;
+                          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                            event.currentTarget.releasePointerCapture(event.pointerId);
+                          }
+                        }}
+                        onPointerCancel={() => {
+                          if (resizeDrag.current?.columnId === column.id) resizeDrag.current = null;
+                        }}
+                        onDoubleClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          resizeDrag.current = null;
+                          setColumnManualWidth(column.id, null);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                          event.preventDefault();
+                          const delta =
+                            event.key === 'ArrowRight'
+                              ? JSON_TABLE_COLUMN_RESIZE_STEP_PX
+                              : -JSON_TABLE_COLUMN_RESIZE_STEP_PX;
+                          setColumnManualWidth(column.id, effectiveWidth + delta);
+                        }}
+                      />
+                    </>
+                  )}
                 </TableHead>
               );
             })}

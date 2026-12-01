@@ -235,6 +235,8 @@
     "tableFilterClear": "Clear filter",
     "tableFilterEmptyValue": "(Blank)",
     "tableFilterNoResults": "No matching values",
+    "tableResizeColumn": "Resize the {{column}} column",
+    "tableResizeColumnReset": "Double-click to restore automatic width for {{column}}",
     "schemaPreview": "Schema preview",
     "schemaPreviewOn": "Close schema preview",
     "schemaPreviewTitle": "Schema structure",

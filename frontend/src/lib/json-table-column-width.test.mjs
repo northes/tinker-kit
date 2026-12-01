@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import { jsonTableCellDisplayText } from './json-table-filter.ts';
 import {
   JSON_TABLE_COLUMN_MAX_PX,
+  JSON_TABLE_COLUMN_MIN_PX,
   JSON_TABLE_MEASURE_FONT_MONO_FALLBACK,
+  clampJsonTableManualColumnWidth,
   collectJsonTableColumnWidths,
   jsonTableColumnHeaderChromeContentPx,
   jsonTableHeaderMeasureFontFallback,
@@ -48,6 +50,16 @@ function collect(rows, columns, timeFormatForColumn = () => 'none') {
     font,
   });
 }
+
+test('手动列宽只保留 56px 下限，不设上限', () => {
+  assert.equal(JSON_TABLE_COLUMN_MIN_PX, 56);
+  assert.equal(clampJsonTableManualColumnWidth(10), 56);
+  assert.equal(clampJsonTableManualColumnWidth(56.4), 56);
+  assert.equal(clampJsonTableManualColumnWidth(800.6), 801);
+  assert.equal(clampJsonTableManualColumnWidth(JSON_TABLE_COLUMN_MAX_PX + 400), 720);
+  assert.equal(clampJsonTableManualColumnWidth(Number.NaN), 56);
+  assert.equal(clampJsonTableManualColumnWidth(Number.POSITIVE_INFINITY), 56);
+});
 
 test('短列取最宽文本，并加上左右内边距', () => {
   const widths = collect(

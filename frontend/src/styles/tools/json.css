@@ -89,9 +89,14 @@
   min-width: 100%;
   font-size: 14px;
 }
+/* 自动列内容区 304。手动列在 th/td 上覆盖为列宽减左右内边距。只写在数据表上，嵌套表会重新声明，不继承外层手动宽度。 */
+.json-table-data {
+  --json-table-col-content-max: var(--json-table-column-content-max);
+}
 /* 表头是一块淡底横栏：底色必须是不透明的，吸顶时才能盖住滚过的行；
    两端圆角与行 hover 用同一档半径。 */
 .json-table-data thead th {
+  position: relative;
   padding: 6px 8px;
   background: color-mix(in oklch, var(--muted) 45%, var(--card));
   color: var(--muted-foreground);
@@ -169,7 +174,7 @@
 .json-table-data .json-table-leaf-text {
   display: block;
   width: 100%;
-  max-width: var(--json-table-column-content-max);
+  max-width: var(--json-table-col-content-max, var(--json-table-column-content-max));
 }
 /* 有命中时仍保持该叶子的宽度上限（数据列是 --json-table-column-content-max，其它叶子是 44ch），只把命中滚进可见区。ellipsis 会让滚动失效，且不出现格内滚动条。 */
 .json-table-leaf-text.json-table-leaf-hit {
@@ -204,7 +209,7 @@
   box-sizing: border-box;
   width: auto;
   min-width: 0;
-  max-width: min(100%, var(--json-table-column-content-max));
+  max-width: min(100%, var(--json-table-col-content-max, var(--json-table-column-content-max)));
   overflow-x: clip;
   overflow-y: visible;
   color: var(--muted-foreground);
@@ -243,7 +248,31 @@
 .json-table-header {
   gap: 4px;
   width: 100%;
-  max-width: var(--json-table-column-content-max);
+  min-width: 0;
+  max-width: var(--json-table-col-content-max, var(--json-table-column-content-max));
+}
+/* 表头右缘拖动手柄：落在内边距上，不覆盖筛选/排序按钮。 */
+.json-table-col-resize {
+  position: absolute;
+  inset-block: 4px;
+  inset-inline-end: 0;
+  z-index: 2;
+  width: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.json-table-col-resize:hover {
+  background: var(--border);
+}
+.json-table-col-resize:active,
+.json-table-col-resize:focus-visible {
+  background: var(--primary);
+  outline: none;
 }
 .json-table-header-actions {
   flex-shrink: 0;

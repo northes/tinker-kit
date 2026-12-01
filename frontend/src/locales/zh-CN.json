@@ -237,6 +237,8 @@
     "tableFilterClear": "清除筛选",
     "tableFilterEmptyValue": "（空白）",
     "tableFilterNoResults": "没有匹配的值",
+    "tableResizeColumn": "调整「{{column}}」列宽",
+    "tableResizeColumnReset": "双击将「{{column}}」恢复为自动列宽",
     "schemaPreview": "Schema 预览",
     "schemaPreviewOn": "关闭 Schema 预览",
     "schemaPreviewTitle": "Schema 结构",
