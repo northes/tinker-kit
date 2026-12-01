@@ -30,8 +30,21 @@ for (const name of [
   });
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-globalThis.requestAnimationFrame = (callback) => setTimeout(callback, 0);
-globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+// jsdom 未实现 PointerEvent，Base UI 的 Checkbox 会用 window.PointerEvent 派发带修饰键的 click。
+if (typeof dom.window.PointerEvent !== 'function') {
+  dom.window.PointerEvent = class PointerEvent extends dom.window.MouseEvent {};
+}
+Object.defineProperty(globalThis, 'PointerEvent', {
+  configurable: true,
+  value: dom.window.PointerEvent,
+});
+const requestFrame = (callback) => setTimeout(callback, 0);
+const cancelFrame = (id) => clearTimeout(id);
+globalThis.requestAnimationFrame = requestFrame;
+globalThis.cancelAnimationFrame = cancelFrame;
+// ScrollArea 默认 defer，OverlayScrollbars 通过 window.requestAnimationFrame 调度，jsdom 默认不提供。
+dom.window.requestAnimationFrame = requestFrame;
+dom.window.cancelAnimationFrame = cancelFrame;
 globalThis.ResizeObserver = class {
   observe() {}
   unobserve() {}
