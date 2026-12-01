@@ -166,14 +166,6 @@
 .json-table-leaf-text.json-table-leaf-hit {
   text-overflow: clip;
 }
-.json-table-data
-  tbody
-  td:not(.json-table-collapsible):not(.json-table-row-index-cell):not(:has(.json-table-leaf-text)) {
-  max-width: 44ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .json-table-key {
   width: 1%;
   padding-block: 6px;

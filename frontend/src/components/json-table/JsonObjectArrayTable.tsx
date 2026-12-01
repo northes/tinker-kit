@@ -6,11 +6,12 @@ import {
   useReactTable,
   type ColumnDef,
   type ColumnFiltersState,
+  type Row,
   type SortingState,
   type VisibilityState,
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { jsonTableChildPath } from '../../lib/json-table-expansion';
 import {
   canPivotJsonTableField,
@@ -74,6 +75,87 @@ function tanStackToFilterState(filters: ColumnFiltersState): JsonTableColumnFilt
   }
   return out;
 }
+
+const JSON_TABLE_ROW_ESTIMATE = 36;
+
+/** 滚动只更新这里。虚拟列表的 setState 不能让表头菜单和 useReactTable 跟着重渲。 */
+const JsonTableVirtualRows = memo(function JsonTableVirtualRows({
+  rows,
+  colSpan,
+  viewport,
+  tablePath,
+  registerTableScroller,
+}: {
+  rows: Row<Record<string, unknown>>[];
+  colSpan: number;
+  viewport: HTMLElement | null;
+  tablePath: string;
+  registerTableScroller: (tablePath: string, scrollToRow: (rowIndex: number) => void) => () => void;
+}) {
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => viewport,
+    estimateSize: () => JSON_TABLE_ROW_ESTIMATE,
+    overscan: 8,
+    getItemKey: (index) => rows[index]?.id ?? index,
+  });
+  const virtualRows = virtualizer.getVirtualItems();
+  const paddingTop = virtualRows.length > 0 ? virtualRows[0]!.start : 0;
+  const paddingBottom =
+    virtualRows.length > 0 ? virtualizer.getTotalSize() - virtualRows[virtualRows.length - 1]!.end : 0;
+
+  useEffect(
+    () =>
+      registerTableScroller(tablePath, (rowIndex) => {
+        const visualIndex = rows.findIndex((row) => row.index === rowIndex);
+        if (visualIndex < 0) return;
+        virtualizer.scrollToIndex(visualIndex, { align: 'center' });
+      }),
+    [registerTableScroller, rows, tablePath, virtualizer],
+  );
+
+  return (
+    <>
+      {paddingTop > 0 ? (
+        <TableRow aria-hidden className="border-0 hover:bg-transparent">
+          <TableCell colSpan={colSpan} className="border-0 p-0" style={{ height: paddingTop }} />
+        </TableRow>
+      ) : null}
+      {virtualRows.map((virtualRow) => {
+        const row = rows[virtualRow.index]!;
+        const stripe = virtualRow.index % 2 === 1;
+        return (
+          <TableRow
+            key={row.id}
+            data-index={virtualRow.index}
+            ref={virtualizer.measureElement}
+            className={
+              stripe
+                ? '[&:not(:hover)>:is(td,th)]:bg-muted/30 [&:not(:hover)>:first-child]:rounded-l-md [&:not(:hover)>:last-child]:rounded-r-md'
+                : undefined
+            }
+            data-row-index={row.index}
+          >
+            {row.getVisibleCells().map((cell) =>
+              cell.column.id === '__rowIndex' ? (
+                <TableCell key={cell.id} className="json-table-row-index-cell">
+                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                </TableCell>
+              ) : (
+                <Fragment key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</Fragment>
+              ),
+            )}
+          </TableRow>
+        );
+      })}
+      {paddingBottom > 0 ? (
+        <TableRow aria-hidden className="border-0 hover:bg-transparent">
+          <TableCell colSpan={colSpan} className="border-0 p-0" style={{ height: paddingBottom }} />
+        </TableRow>
+      ) : null}
+    </>
+  );
+});
 
 function ColumnTextFilter({
   value,
@@ -194,13 +276,18 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
     [layerSnapshot.sorting, layerStore, tablePath],
   );
 
+  // 必须稳住引用。每次渲染都新建数组会让 TanStack 丢掉筛选/排序缓存，滚动重渲时整表重算。
+  const tanstackFilters = useMemo(
+    () => filterStateToTanStack(layerSnapshot.columnFilters),
+    [layerSnapshot.columnFilters],
+  );
+
   const onColumnFiltersChange = useCallback(
     (updater: ColumnFiltersState | ((old: ColumnFiltersState) => ColumnFiltersState)) => {
-      const base = filterStateToTanStack(layerSnapshot.columnFilters);
-      const next = typeof updater === 'function' ? updater(base) : updater;
+      const next = typeof updater === 'function' ? updater(tanstackFilters) : updater;
       layerStore.updateLayer(tablePath, { columnFilters: tanStackToFilterState(next) });
     },
-    [layerSnapshot.columnFilters, layerStore, tablePath],
+    [layerStore, tablePath, tanstackFilters],
   );
 
   const onColumnVisibilityChange = useCallback(
@@ -217,7 +304,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
     columns,
     state: {
       sorting: layerSnapshot.sorting,
-      columnFilters: filterStateToTanStack(layerSnapshot.columnFilters),
+      columnFilters: tanstackFilters,
       columnVisibility: layerSnapshot.columnVisibility,
     },
     getCoreRowModel: getCoreRowModel(),
@@ -230,32 +317,14 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
   });
 
   const modelRows = table.getRowModel().rows;
-  const scrollElement = viewport;
 
-  const virtualizer = useVirtualizer({
-    count: modelRows.length,
-    getScrollElement: () => scrollElement,
-    estimateSize: () => 32,
-    overscan: 12,
-    getItemKey: (index) => modelRows[index]?.id ?? index,
-  });
-
-  const virtualRows = virtualizer.getVirtualItems();
-  const paddingTop = virtualRows.length > 0 ? virtualRows[0]!.start : 0;
-  const paddingBottom =
-    virtualRows.length > 0
-      ? virtualizer.getTotalSize() - virtualRows[virtualRows.length - 1]!.end
-      : 0;
-
-  useEffect(
-    () =>
-      registerTableScroller(tablePath, (rowIndex) => {
-        const visualIndex = modelRows.findIndex((row) => row.index === rowIndex);
-        if (visualIndex < 0) return;
-        virtualizer.scrollToIndex(visualIndex, { align: 'center' });
-      }),
-    [modelRows, registerTableScroller, tablePath, virtualizer],
-  );
+  const pivotableFields = useMemo(() => {
+    const names = new Set<string>();
+    for (const plan of columnPlan) {
+      if (plan.kind === 'field' && canPivotJsonTableField(rows, plan.field)) names.add(plan.field);
+    }
+    return names;
+  }, [columnPlan, rows]);
 
   const applyLayerPatch = useCallback(
     (patch: Parameters<typeof layerStore.updateLayer>[1]) => layerStore.updateLayer(tablePath, patch),
@@ -280,18 +349,20 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
       layerSnapshot,
     );
     const sortDir = layerSnapshot.sorting.find((s) => s.id === columnId)?.desc;
-    const rawValues = rows.map((row) => getJsonTableCellValue(row, plan));
-    const enumChoices = collectJsonTableDistinctDisplayValues(
-      rawValues,
-      fieldKey,
-      timeForColumn(columnId, fieldKey),
-      t,
-    );
+    const menuOpen = openColumnId === columnId;
+    const enumChoices = menuOpen
+      ? collectJsonTableDistinctDisplayValues(
+          rows.map((row) => getJsonTableCellValue(row, plan)),
+          fieldKey,
+          timeForColumn(columnId, fieldKey),
+          t,
+        )
+      : null;
     const currentFilter = layerSnapshot.columnFilters[columnId];
 
     return (
       <ContextMenu
-        open={openColumnId === columnId}
+        open={menuOpen}
         onOpenChange={(open) => setOpenColumnId(open ? columnId : null)}
       >
         <ContextMenuTrigger
@@ -299,7 +370,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
           tabIndex={0}
           role="button"
           aria-haspopup="menu"
-          aria-expanded={openColumnId === columnId}
+          aria-expanded={menuOpen}
           onKeyDown={(event) => {
             if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
               event.preventDefault();
@@ -356,7 +427,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
               </ContextMenuSubContent>
             </ContextMenuSub>
           ) : null}
-          {plan.kind === 'field' && canPivotJsonTableField(rows, plan.field) && !flattenedFields.has(plan.field) ? (
+          {plan.kind === 'field' && pivotableFields.has(plan.field) && !flattenedFields.has(plan.field) ? (
             <ContextMenuItem
               onSelect={() => {
                 const next = new Set(flattenedFields);
@@ -458,47 +529,13 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
         ))}
       </TableHeader>
       <TableBody>
-        {paddingTop > 0 ? (
-          <TableRow aria-hidden className="border-0 hover:bg-transparent">
-            <TableCell colSpan={columns.length} className="border-0 p-0" style={{ height: paddingTop }} />
-          </TableRow>
-        ) : null}
-        {virtualRows.map((virtualRow) => {
-          const row = modelRows[virtualRow.index]!;
-          const stripe = virtualRow.index % 2 === 1;
-          return (
-            <TableRow
-              key={row.id}
-              data-index={virtualRow.index}
-              ref={(node) => {
-                if (node) virtualizer.measureElement(node);
-              }}
-              className={
-                stripe
-                  ? '[&:not(:hover)>:is(td,th)]:bg-muted/30 [&:not(:hover)>:first-child]:rounded-l-md [&:not(:hover)>:last-child]:rounded-r-md'
-                  : undefined
-              }
-              data-row-index={row.index}
-            >
-              {row.getVisibleCells().map((cell) =>
-                cell.column.id === '__rowIndex' ? (
-                  <TableCell key={cell.id} className="json-table-row-index-cell">
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                  </TableCell>
-                ) : (
-                  <Fragment key={cell.id}>
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                  </Fragment>
-                ),
-              )}
-            </TableRow>
-          );
-        })}
-        {paddingBottom > 0 ? (
-          <TableRow aria-hidden className="border-0 hover:bg-transparent">
-            <TableCell colSpan={columns.length} className="border-0 p-0" style={{ height: paddingBottom }} />
-          </TableRow>
-        ) : null}
+        <JsonTableVirtualRows
+          rows={modelRows}
+          colSpan={columns.length}
+          viewport={viewport}
+          tablePath={tablePath}
+          registerTableScroller={registerTableScroller}
+        />
       </TableBody>
     </Table>
   );

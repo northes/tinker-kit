@@ -83,7 +83,7 @@ function ScalarDisplay({
 
   let body: ReactNode;
   if (value === null) {
-    body = <span className="json-table-null">—</span>;
+    body = <span className="json-table-null json-table-leaf-text">—</span>;
   } else if (formatted !== null) {
     body = <span className="json-table-leaf-text">{formatted}</span>;
   } else if (typeof value === 'string') {
