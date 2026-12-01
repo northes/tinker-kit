@@ -53,7 +53,6 @@ import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from './ui/empty';
 import { Spinner } from './ui/spinner';
 import { JsonErrorPanel } from './JsonErrorPanel';
 import { JsonTablePreview } from './JsonTablePreview';
-import { formatJsonTimeValue, type JsonTimeFormat } from '../lib/json-time-format';
 import { isObject } from './JsonPipelineEngine';
 import { parseJsonLoose } from './shared';
 import { toast } from './ui/toast';
@@ -705,15 +704,11 @@ export function PipelineOutputPane({
   theme,
   foldExt,
   active,
-  timeFormat,
-  flattenKeyValueColumns,
 }: {
   evaluation: PipelineEvaluation;
   theme: Extension;
   foldExt: Extension;
   active: boolean;
-  timeFormat: JsonTimeFormat;
-  flattenKeyValueColumns: boolean;
 }) {
   const { t } = useTranslation();
   const [outputTableMode, setOutputTableMode] = useState(false);
@@ -831,8 +826,6 @@ export function PipelineOutputPane({
                 value={smallPreview.value}
                 t={t}
                 active={active && outputTableMode}
-                timeFormat={timeFormat}
-                flattenKeyValueColumns={flattenKeyValueColumns}
               />
             ) : (
               <div className="json-table-scroll">
@@ -851,19 +844,11 @@ export function PipelineOutputPane({
                       <tr key={rowIndex}>
                         {(tablePage?.columns ?? []).map((column) => {
                           const value = (row as Record<string, unknown>)?.[column];
-                          const formattedTime =
-                            active && outputTableMode
-                              ? formatJsonTimeValue(column, value, timeFormat)
-                              : null;
                           return (
-                            <td
-                              key={column}
-                              title={formattedTime !== null ? String(value) : undefined}
-                            >
-                              {formattedTime ??
-                                (typeof value === 'string'
-                                  ? value
-                                  : JSON.stringify(value, null, 0))}
+                            <td key={column}>
+                              {typeof value === 'string'
+                                ? value
+                                : JSON.stringify(value, null, 0)}
                             </td>
                           );
                         })}

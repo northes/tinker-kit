@@ -74,7 +74,7 @@ type PivotAnalysis =
       columnOrder: string[];
     };
 
-function analyzePivotField(rows: Record<string, unknown>[], field: string): PivotAnalysis {
+export function analyzePivotField(rows: Record<string, unknown>[], field: string): PivotAnalysis {
   let keyPair: [string, string] | null = null;
 
   for (const row of rows) {
@@ -197,13 +197,31 @@ function pivotColumnsForField(
   return headers;
 }
 
+function flattenedFieldSet(
+  fieldOrder: string[],
+  flattenedFields: ReadonlySet<string> | boolean,
+): Set<string> {
+  if (typeof flattenedFields === 'boolean') {
+    return flattenedFields ? new Set(fieldOrder) : new Set();
+  }
+  return new Set(flattenedFields);
+}
+
+/** 字段是否结构可展平（不含与其它列名冲突时的回退）。 */
+export function canPivotJsonTableField(
+  rows: Record<string, unknown>[],
+  field: string,
+): boolean {
+  return analyzePivotField(rows, field).ok;
+}
+
 /**
- * 为对象数组横表计划列：开关关闭时与现有行为一致（每字段一列）；
- * 打开时把符合条件的键值数组摊成多列。
+ * 为对象数组横表计划列：`flattenedFields` 为 `true` 时兼容旧全局开关（全部可展平字段）；
+ * 为字段集合时仅对这些数组字段尝试展平。
  */
 export function planJsonTableColumns(
   rows: Record<string, unknown>[],
-  enabled: boolean,
+  flattenedFields: ReadonlySet<string> | boolean = false,
 ): JsonTableColumnPlan[] {
   const fieldOrder: string[] = [];
   const seenFields = new Set<string>();
@@ -216,12 +234,15 @@ export function planJsonTableColumns(
     }
   }
 
-  if (!enabled) {
+  const flattened = flattenedFieldSet(fieldOrder, flattenedFields);
+  if (flattened.size === 0) {
     return fieldOrder.map((field) => ({ kind: 'field', field }));
   }
 
   const analyses = new Map<string, PivotAnalysis>();
-  for (const field of fieldOrder) analyses.set(field, analyzePivotField(rows, field));
+  for (const field of fieldOrder) {
+    analyses.set(field, flattened.has(field) ? analyzePivotField(rows, field) : { ok: false });
+  }
 
   // 结构上不能展平的字段先占名。前缀冲突后退回的字段会补进这个集合并重算。
   const plain = new Set(fieldOrder.filter((field) => !analyses.get(field)?.ok));

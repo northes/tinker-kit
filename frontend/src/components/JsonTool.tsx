@@ -45,7 +45,6 @@ import { RangeSetBuilder } from '@codemirror/state';
 import { SaveText } from '../../bindings/tinkerkit/fileservice';
 import type { DiffCompareSourceReporter } from '../lib/diff-compare-source';
 import { JSON_CONVERT_FORMATS, type JsonConvertFormat } from '../lib/json-converter';
-import { JSON_TIME_FORMATS, type JsonTimeFormat } from '../lib/json-time-format';
 import { useDebouncedJsonConversion } from '../hooks/useDebouncedJsonConversion';
 import { useJsonInspection } from '../hooks/useJsonInspection';
 import { useJsonSchemaEvaluation } from '../hooks/useJsonSchemaEvaluation';
@@ -408,8 +407,6 @@ export default function JsonTool({
   theme,
   autoFormatOnFill,
   onAutoFormatOnFillChange,
-  flattenKeyValueColumns,
-  onFlattenKeyValueColumnsChange,
   onCompareSourceChange,
   pending,
   clearPending,
@@ -418,8 +415,6 @@ export default function JsonTool({
   theme: string;
   autoFormatOnFill: boolean;
   onAutoFormatOnFillChange: (value: boolean) => void;
-  flattenKeyValueColumns: boolean;
-  onFlattenKeyValueColumnsChange: (value: boolean) => void;
   onCompareSourceChange: DiffCompareSourceReporter;
   pending: PendingAction | null;
   clearPending: () => void;
@@ -442,11 +437,6 @@ export default function JsonTool({
   }, [input, onCompareSourceChange]);
   const [showInvisibleChars, setShowInvisibleChars] = useState(false);
   const [displaySettingsOpen, setDisplaySettingsOpen] = useState(false);
-  const [timeFormat, setTimeFormat] = useState<JsonTimeFormat>('none');
-  const timeFormatOptions = useMemo(
-    () => JSON_TIME_FORMATS.map((value) => ({ value, label: t(`jsonTool.timeFormats.${value}`) })),
-    [t],
-  );
   const [path, setPath] = useState('$');
   const [result, setResult] = useState('');
   const [pathError, setPathError] = useState('');
@@ -1360,8 +1350,6 @@ export default function JsonTool({
                                 value={inputPreview.value}
                                 t={t}
                                 active={active && inputInspection.status === 'ok'}
-                                timeFormat={timeFormat}
-                                flattenKeyValueColumns={flattenKeyValueColumns}
                               />
                             ) : null
                           }
@@ -1401,8 +1389,6 @@ export default function JsonTool({
                           theme={cmTheme}
                           foldExt={foldExt}
                           active={active && pipelineMode}
-                          timeFormat={timeFormat}
-                          flattenKeyValueColumns={flattenKeyValueColumns}
                         />
                       </div>
                     </ResizablePanel>
@@ -1579,8 +1565,6 @@ export default function JsonTool({
                                   value={resultPreview.value}
                                   t={t}
                                   active={active && schema && resultInspection.status === 'ok'}
-                                  timeFormat={timeFormat}
-                                  flattenKeyValueColumns={flattenKeyValueColumns}
                                 />
                               </div>
                             )}
@@ -1687,53 +1671,10 @@ export default function JsonTool({
               <span>{t('jsonTool.autoFormatOnFill')}</span>
               <Checkbox checked={autoFormatOnFill} onCheckedChange={onAutoFormatOnFillChange} />
             </Label>
-            <div className="flex flex-col gap-2">
-              <Label className="flex items-center justify-between gap-4">
-                <span>{t('jsonTool.flattenKeyValueColumns')}</span>
-                <Checkbox
-                  checked={flattenKeyValueColumns}
-                  onCheckedChange={onFlattenKeyValueColumnsChange}
-                />
-              </Label>
-              <p className="text-xs leading-5 text-muted-foreground">
-                {t('jsonTool.flattenKeyValueColumnsHint')}
-              </p>
-            </div>
             <Label className="flex items-center justify-between gap-4">
               <span>{t('jsonTool.showInvisibleChars')}</span>
               <Checkbox checked={showInvisibleChars} onCheckedChange={setShowInvisibleChars} />
             </Label>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="json-time-format">{t('jsonTool.formatTime')}</Label>
-              <Select
-                items={timeFormatOptions}
-                value={timeFormat}
-                onValueChange={(value) => {
-                  const selected = JSON_TIME_FORMATS.find((format) => format === value);
-                  if (selected) setTimeFormat(selected);
-                }}
-              >
-                <SelectTrigger
-                  id="json-time-format"
-                  className="w-full"
-                  aria-describedby="json-time-format-hint"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {timeFormatOptions.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <p id="json-time-format-hint" className="text-xs leading-5 text-muted-foreground">
-                {t('jsonTool.formatTimeHint')}
-              </p>
-            </div>
           </div>
           <DialogFooter showCloseButton />
         </DialogContent>

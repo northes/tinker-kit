@@ -5,6 +5,11 @@ export function createJsonTableExpansion() {
 
   return {
     isExpanded: (path: string) => expanded.has(path),
+    ensureExpanded(path: string) {
+      if (expanded.has(path)) return;
+      expanded.add(path);
+      listeners.get(path)?.forEach((listener) => listener());
+    },
     toggle(path: string) {
       if (expanded.has(path)) expanded.delete(path);
       else expanded.add(path);

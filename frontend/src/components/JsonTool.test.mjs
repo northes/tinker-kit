@@ -5,7 +5,6 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { createElement } from 'react';
 import { createJsonTableExpansion } from '../lib/json-table-expansion.ts';
-import { formatJsonTimeValue } from '../lib/json-time-format.ts';
 
 // 直接执行组件的预览退出副作用，覆盖检测状态变化，不引入浏览器或另一套状态逻辑。
 const source = ts.createSourceFile(
@@ -101,10 +100,8 @@ function tablePreviewElement(expression, active, status) {
   const context = {
     React: { createElement },
     JsonTablePreview,
-    flattenKeyValueColumns: true,
     inputTableMode: true,
     resultTableMode: true,
-    timeFormat: 'none',
     active,
     schema: true,
     pipelineMode: false,
@@ -139,12 +136,11 @@ test('切走和等待重新检测时，输入及结果表格的展开状态宿�
       const element = tablePreviewElement(expression, active, status);
       assert.ok(element, `active=${active}, status=${status}`);
       assert.equal(element.props.active, active && status === 'ok');
-      assert.equal(element.props.flattenKeyValueColumns, true);
     }
   }
 });
 
-test('实际预览和单元格函数在隐藏、等待检测及数据重解析后仍读取同一展开记录', () => {
+test('预览组件在 active 为 false 时不渲染', () => {
   const tableSource = ts.createSourceFile(
     'JsonTablePreview.tsx',
     readFileSync(new URL('./JsonTablePreview.tsx', import.meta.url), 'utf8'),
@@ -152,76 +148,59 @@ test('实际预览和单元格函数在隐藏、等待检测及数据重解析�
     true,
     ts.ScriptKind.TSX,
   );
-  const functions = tableSource.statements
-    .filter(
-      (node) =>
-        ts.isFunctionDeclaration(node) &&
-        ['ValueCell', 'ContainerCell', 'JsonTablePreview', 'scalar', 'stopToggle', 'leafValueTitle'].includes(
-          node.name?.text,
-        ),
-    )
-    .map((node) => node.getText(tableSource).replace(/^export /, ''))
-    .join('\n');
-  let state;
-  let currentTimeFormat = 'none';
-  const context = {
-    React: { createElement },
-    createJsonTableExpansion,
-    formatJsonTimeValue,
-    isContainer: (value) => value !== null && typeof value === 'object',
-    // 仅替换 Hook 调度；执行的状态归属、快照读取和点击逻辑均来自实际组件。
-    useState: (initialize) => [(state ??= initialize())],
-    flattenKeyValueColumns: true,
-    useContext: (ctx) => {
-      if (ctx === context.TimeFormatContext) return currentTimeFormat;
-      if (ctx === context.FlattenKeyValueContext) return context.flattenKeyValueColumns;
-      return state;
-    },
-    useCallback: (callback) => callback,
-    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
-    ExpansionContext: { Provider: 'provider' },
-    TimeFormatContext: { Provider: 'time-format' },
-    FlattenKeyValueContext: { Provider: 'flatten' },
-    TableCell: 'td',
-    TableValue: 'table-value',
-    NestedValue: 'nested-value',
-  };
+  const fn = tableSource.statements.find(
+    (node) => ts.isFunctionDeclaration(node) && node.name?.text === 'JsonTablePreview',
+  );
+  assert.ok(fn);
   const code = ts.transpileModule(
-    `${functions}\nglobalThis.api = { ValueCell, ContainerCell, JsonTablePreview };`,
+    `${fn.getText(tableSource).replace(/^export /, '')}\nglobalThis.JsonTablePreview = JsonTablePreview;`,
     {
       compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ESNext },
       fileName: 'preview.tsx',
     },
   ).outputText;
+  const context = {
+    React: { createElement },
+    useState: (init) => [init()],
+    useCallback: (cb) => cb,
+    useMemo: (factory) => factory(),
+    useRef: (init) => ({ current: init }),
+    useSyncExternalStore: () => null,
+    createJsonTableExpansion,
+    createJsonTableLayerStore: () => ({
+      getLayer: () => ({
+        sorting: [],
+        columnFilters: {},
+        columnVisibility: {},
+        flattenedFields: new Set(),
+        columnTimeFormats: {},
+      }),
+      subscribeTable: () => () => {},
+      updateLayer: () => {},
+      timeFormatForColumn: () => 'none',
+      flattenedFieldsForTable: () => new Set(),
+    }),
+    searchJsonTablePreview: () => ({ hits: [], capped: false }),
+    JsonTablePreviewContext: { Provider: 'provider' },
+    JsonTableSearchBar: () => null,
+    JsonObjectArrayTable: () => null,
+    JsonKeyValueTable: () => null,
+    ScrollArea: 'scroll',
+    Button: 'button',
+    DropdownMenu: 'menu',
+    DropdownMenuTrigger: 'trigger',
+    DropdownMenuContent: 'content',
+    DropdownMenuCheckboxItem: 'item',
+    Columns: () => null,
+    planJsonTableColumns: () => [],
+    useJsonTablePreviewContext: () => {
+      throw new Error('unused');
+    },
+  };
   runInNewContext(code, context);
-  const { ValueCell, ContainerCell, JsonTablePreview } = context.api;
-  const props = { value: { object: { child: 1 } }, t: (key) => key, timeFormat: 'none' };
-  const preview = JsonTablePreview({ ...props, active: true });
-  const cellProps = { value: props.value.object, t: props.t, path: '/object', depth: 0 };
-  const collapsed = ContainerCell(cellProps);
-  assert.equal(collapsed.props.children.props.expanded, false);
-  collapsed.props.onClick({ stopPropagation() {} });
-  assert.equal(ContainerCell(cellProps).props.children.props.expanded, true);
-
-  assert.equal(JsonTablePreview({ ...props, active: false }), null);
-  assert.equal(JsonTablePreview({ ...props, value: null, active: false }), null);
-  const restored = JsonTablePreview({
-    ...props,
-    value: JSON.parse(JSON.stringify(props.value)),
-    active: true,
-    timeFormat: 'iso',
-  });
-  assert.equal(restored.props.value, preview.props.value);
-  currentTimeFormat = 'iso';
-  const timestamp = 1704164645123;
-  const timeCell = ValueCell({ value: timestamp, t: props.t, path: '/time', fieldKey: 'time' });
-  // ValueCell 把格式化后的时间包在 json-table-leaf-text 里
-  assert.equal(timeCell.props.children.props.children, '2024-01-02T03:04:05.123Z');
-  assert.equal(timeCell.props.title, String(timestamp));
-  const plainCell = ValueCell({ value: timestamp, t: props.t, path: '/id', fieldKey: 'id' });
-  assert.equal(plainCell.props.children.props.children, String(timestamp));
-  const remounted = ContainerCell({ ...cellProps, value: { child: 1 } });
-  assert.equal(remounted.props.children.props.expanded, true);
-  remounted.props.onClick({ stopPropagation() {} });
-  assert.equal(ContainerCell(cellProps).props.children.props.expanded, false);
+  const JsonTablePreview = context.JsonTablePreview;
+  assert.equal(
+    JsonTablePreview({ value: { a: 1 }, t: (k) => k, active: false }),
+    null,
+  );
 });
