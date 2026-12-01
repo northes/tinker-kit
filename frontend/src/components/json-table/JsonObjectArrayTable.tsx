@@ -11,7 +11,15 @@ import {
   type VisibilityState,
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Fragment, memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { jsonTableChildPath } from '../../lib/json-table-expansion';
 import {
   canPivotJsonTableField,
@@ -102,7 +110,9 @@ const JsonTableVirtualRows = memo(function JsonTableVirtualRows({
   const virtualRows = virtualizer.getVirtualItems();
   const paddingTop = virtualRows.length > 0 ? virtualRows[0]!.start : 0;
   const paddingBottom =
-    virtualRows.length > 0 ? virtualizer.getTotalSize() - virtualRows[virtualRows.length - 1]!.end : 0;
+    virtualRows.length > 0
+      ? virtualizer.getTotalSize() - virtualRows[virtualRows.length - 1]!.end
+      : 0;
 
   useEffect(
     () =>
@@ -142,7 +152,9 @@ const JsonTableVirtualRows = memo(function JsonTableVirtualRows({
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}
                 </TableCell>
               ) : (
-                <Fragment key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</Fragment>
+                <Fragment key={cell.id}>
+                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                </Fragment>
               ),
             )}
           </TableRow>
@@ -243,13 +255,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
           const value = getJsonTableCellValue(row.original, plan);
           const filter = filterValue as JsonTableValueFilter;
           if (!filter) return true;
-          return jsonTableFilterTest(
-            value,
-            fieldKey,
-            timeForColumn(columnId, fieldKey),
-            filter,
-            t,
-          );
+          return jsonTableFilterTest(value, fieldKey, timeForColumn(columnId, fieldKey), filter, t);
         },
         meta: { plan, fieldKey, cellPathKey },
         cell: ({ row }) => (
@@ -327,7 +333,8 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
   }, [columnPlan, rows]);
 
   const applyLayerPatch = useCallback(
-    (patch: Parameters<typeof layerStore.updateLayer>[1]) => layerStore.updateLayer(tablePath, patch),
+    (patch: Parameters<typeof layerStore.updateLayer>[1]) =>
+      layerStore.updateLayer(tablePath, patch),
     [layerStore, tablePath],
   );
 
@@ -361,10 +368,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
     const currentFilter = layerSnapshot.columnFilters[columnId];
 
     return (
-      <ContextMenu
-        open={menuOpen}
-        onOpenChange={(open) => setOpenColumnId(open ? columnId : null)}
-      >
+      <ContextMenu open={menuOpen} onOpenChange={(open) => setOpenColumnId(open ? columnId : null)}>
         <ContextMenuTrigger
           className="inline-flex max-w-full items-center gap-1"
           tabIndex={0}
@@ -378,29 +382,32 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
             }
           }}
         >
-          {showDot ? <span className="json-table-col-dot size-1.5 shrink-0 rounded-full bg-primary" aria-hidden /> : null}
+          {showDot ? (
+            <span
+              className="json-table-col-dot size-1.5 shrink-0 rounded-full bg-primary"
+              aria-hidden
+            />
+          ) : null}
           <span className="truncate">{headerLabel}</span>
         </ContextMenuTrigger>
         <ContextMenuContent>
           <ContextMenuGroup>
             <ContextMenuLabel>{headerLabel}</ContextMenuLabel>
           </ContextMenuGroup>
-          <ContextMenuItem
-            onSelect={() => onSortingChange([{ id: columnId, desc: false }])}
-          >
+          <ContextMenuItem onClick={() => onSortingChange([{ id: columnId, desc: false }])}>
             {t('jsonTool.tableSortAsc')}
             {sortDir === false ? ' ✓' : ''}
           </ContextMenuItem>
-          <ContextMenuItem onSelect={() => onSortingChange([{ id: columnId, desc: true }])}>
+          <ContextMenuItem onClick={() => onSortingChange([{ id: columnId, desc: true }])}>
             {t('jsonTool.tableSortDesc')}
             {sortDir === true ? ' ✓' : ''}
           </ContextMenuItem>
-          <ContextMenuItem onSelect={() => onSortingChange([])}>
+          <ContextMenuItem onClick={() => onSortingChange([])}>
             {t('jsonTool.tableSortClear')}
           </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem
-            onSelect={() => {
+            onClick={() => {
               column.toggleVisibility(false);
             }}
           >
@@ -414,7 +421,10 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
                 <ContextMenuRadioGroup
                   value={timeForColumn(columnId, fieldKey)}
                   onValueChange={(value) => {
-                    const formats = { ...layerSnapshot.columnTimeFormats, [columnId]: value as JsonTimeFormat };
+                    const formats = {
+                      ...layerSnapshot.columnTimeFormats,
+                      [columnId]: value as JsonTimeFormat,
+                    };
                     applyLayerPatch({ columnTimeFormats: formats });
                   }}
                 >
@@ -427,9 +437,11 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
               </ContextMenuSubContent>
             </ContextMenuSub>
           ) : null}
-          {plan.kind === 'field' && pivotableFields.has(plan.field) && !flattenedFields.has(plan.field) ? (
+          {plan.kind === 'field' &&
+          pivotableFields.has(plan.field) &&
+          !flattenedFields.has(plan.field) ? (
             <ContextMenuItem
-              onSelect={() => {
+              onClick={() => {
                 const next = new Set(flattenedFields);
                 next.add(plan.field);
                 applyLayerPatch({ flattenedFields: next });
@@ -440,7 +452,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
           ) : null}
           {isPivot ? (
             <ContextMenuItem
-              onSelect={() => {
+              onClick={() => {
                 const next = new Set(flattenedFields);
                 next.delete(fieldName);
                 applyLayerPatch({ flattenedFields: next });
@@ -467,7 +479,8 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
                           ? [...new Set([...base, value])]
                           : base.filter((v) => v !== value);
                         const filters = { ...layerSnapshot.columnFilters };
-                        if (nextValues.length) filters[columnId] = { kind: 'values', values: nextValues };
+                        if (nextValues.length)
+                          filters[columnId] = { kind: 'values', values: nextValues };
                         else delete filters[columnId];
                         applyLayerPatch({ columnFilters: filters });
                       }}
@@ -491,7 +504,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
               )}
               <ContextMenuSeparator />
               <ContextMenuItem
-                onSelect={() => {
+                onClick={() => {
                   const filters = { ...layerSnapshot.columnFilters };
                   delete filters[columnId];
                   applyLayerPatch({ columnFilters: filters });
@@ -522,7 +535,10 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
               >
                 {header.column.id === '__rowIndex'
                   ? null
-                  : renderHeaderMenu(header.column.id, flexRender(header.column.columnDef.header, header.getContext()) as string)}
+                  : renderHeaderMenu(
+                      header.column.id,
+                      flexRender(header.column.columnDef.header, header.getContext()) as string,
+                    )}
               </TableHead>
             ))}
           </TableRow>
@@ -549,7 +565,11 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
   if (viewport) return <div className="json-table-scroll min-h-0">{wrap}</div>;
   if (!stickyHeader) return <div className="json-table-scroll">{wrap}</div>;
   return (
-    <ScrollArea className="json-table-scroll min-h-0 flex-1" edgeOverlay edgeOverlayTopClass="top-10">
+    <ScrollArea
+      className="json-table-scroll min-h-0 flex-1"
+      edgeOverlay
+      edgeOverlayTopClass="top-10"
+    >
       {wrap}
     </ScrollArea>
   );
