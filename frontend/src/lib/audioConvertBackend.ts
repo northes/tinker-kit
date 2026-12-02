@@ -1,7 +1,15 @@
 import { Events } from '@wailsio/runtime';
 
+import {
+  CancelExport,
+  ConvertExport,
+  CountAudiosInFolder,
+  CountAudiosInPath,
+  ProbeTools,
+} from '../../bindings/tinkerkit/audioconvertservice';
+import type { AudioExportResult } from '../../bindings/tinkerkit/models';
+
 export const AUDIO_CONVERT_PROGRESS_EVENT = 'audio-convert:progress';
-export const AUDIO_CONVERT_BACKEND_MISSING = 'audio-convert-backend-missing';
 
 export type AudioConvertFormat =
   | 'mp3'
@@ -83,75 +91,52 @@ export type AudioConvertBackend = {
   cancelExport: (runID: string) => Promise<void>;
 };
 
-let bindingsLoaded = false;
-let bindingsMissing = false;
-let impl: AudioConvertBackend | null = null;
+function normalizeExportResult(result: AudioExportResult): AudioConvertExportResult {
+  return {
+    cancelled: result.cancelled,
+    items: (result.items ?? []).map((item) => ({
+      path: item.path,
+      total: item.total,
+      processed: item.processed,
+      outputDir: item.outputDir,
+      renamed: item.renamed,
+      files: item.files ?? [],
+      failures: item.failures ?? [],
+    })),
+  };
+}
 
-type AudioBindings = {
-  ProbeTools: () => Promise<{ FFmpeg?: boolean; FFprobe?: boolean; ffmpeg?: boolean; ffprobe?: boolean }>;
-  CountAudiosInPath: (path: string) => Promise<number>;
-  CountAudiosInFolder: (path: string) => Promise<number>;
-  ConvertExport: (request: unknown) => Promise<AudioConvertExportResult>;
-  CancelExport: (runID: string) => Promise<void>;
+const backend: AudioConvertBackend = {
+  probeTools: async () => {
+    const status = await ProbeTools();
+    return { ffmpeg: status.ffmpeg, ffprobe: status.ffprobe };
+  },
+  countInPath: (path) => CountAudiosInPath(path),
+  countInFolder: (path) => CountAudiosInFolder(path),
+  convertExport: async (request) =>
+    normalizeExportResult(
+      await ConvertExport({
+        runID: request.runID,
+        items: request.items.map((item) => ({
+          type: item.type,
+          path: item.path,
+        })),
+        outputDir: request.outputDir,
+        format: request.format,
+        bitrateKbps: request.bitrateKbps,
+        sampleRate: request.sampleRate,
+        channels: request.channels,
+      }),
+    ),
+  cancelExport: (runID) => CancelExport(runID),
 };
 
-async function loadBindings(): Promise<AudioConvertBackend | null> {
-  if (bindingsLoaded) return impl;
-  bindingsLoaded = true;
-  try {
-    // bindings 生成前路径不存在；运行时由 dynamic import 解析。
-    const mod = (await import(
-      // @ts-expect-error audioconvertservice 由 wails generate bindings 生成
-      '../../bindings/tinkerkit/audioconvertservice'
-    )) as AudioBindings;
-    impl = {
-      probeTools: async () => {
-        const status = await mod.ProbeTools();
-        return {
-          ffmpeg: Boolean(status.FFmpeg ?? status.ffmpeg),
-          ffprobe: Boolean(status.FFprobe ?? status.ffprobe),
-        };
-      },
-      countInPath: (path) => mod.CountAudiosInPath(path),
-      countInFolder: (path) => mod.CountAudiosInFolder(path),
-      convertExport: (request) =>
-        mod.ConvertExport({
-          runID: request.runID,
-          items: request.items.map((item) => ({
-            type: item.type,
-            path: item.path,
-          })),
-          outputDir: request.outputDir,
-          format: request.format,
-          bitrateKbps: request.bitrateKbps,
-          sampleRate: request.sampleRate,
-          channels: request.channels,
-        }),
-      cancelExport: (runID) => mod.CancelExport(runID),
-    };
-    return impl;
-  } catch {
-    bindingsMissing = true;
-    return null;
-  }
-}
-
-function missing(): never {
-  throw new Error(AUDIO_CONVERT_BACKEND_MISSING);
-}
-
-export async function getAudioConvertBackend(): Promise<AudioConvertBackend> {
-  const backend = await loadBindings();
-  if (!backend) missing();
-  return backend;
-}
-
-export function isAudioConvertBackendMissing(): boolean {
-  return bindingsMissing;
+export function getAudioConvertBackend(): Promise<AudioConvertBackend> {
+  return Promise.resolve(backend);
 }
 
 export async function scanAudioSource(
-  backend: AudioConvertBackend,
+  audioBackend: AudioConvertBackend,
   path: string,
   kind: AudioConvertSourceKind,
 ): Promise<AudioConvertScanResult> {
@@ -159,14 +144,14 @@ export async function scanAudioSource(
     let resolvedKind = kind;
     let count: number;
     if (kind === 'folder') {
-      count = await backend.countInFolder(path);
+      count = await audioBackend.countInFolder(path);
     } else {
       try {
-        count = await backend.countInPath(path);
+        count = await audioBackend.countInPath(path);
       } catch (firstError) {
         const message = firstError instanceof Error ? firstError.message : String(firstError);
         if (!message.includes('inputTypeInvalid')) throw firstError;
-        count = await backend.countInFolder(path);
+        count = await audioBackend.countInFolder(path);
         resolvedKind = 'folder';
       }
     }
@@ -186,10 +171,10 @@ export async function scanAudioSource(
 }
 
 export function scanAudioSources(
-  backend: AudioConvertBackend,
+  audioBackend: AudioConvertBackend,
   paths: { path: string; kind: AudioConvertSourceKind }[],
 ): Promise<AudioConvertScanResult[]> {
-  return Promise.all(paths.map(({ path, kind }) => scanAudioSource(backend, path, kind)));
+  return Promise.all(paths.map(({ path, kind }) => scanAudioSource(audioBackend, path, kind)));
 }
 
 export function listenAudioConvertProgress(

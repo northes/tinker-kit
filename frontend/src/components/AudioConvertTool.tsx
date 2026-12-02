@@ -4,15 +4,14 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { FolderSimple, MusicNotes, SpinnerGap, WarningCircle, X } from '@phosphor-icons/react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
+import { LuInbox } from 'react-icons/lu';
 
 import { formatBackendError } from '../lib/backend-error';
 import {
-  AUDIO_CONVERT_BACKEND_MISSING,
   type AudioConvertFormat,
   type AudioConvertScanStatus,
   type AudioConvertSourceKind,
   getAudioConvertBackend,
-  isAudioConvertBackendMissing,
   listenAudioConvertProgress,
   scanAudioSources,
   summarizeItemResult,
@@ -26,6 +25,7 @@ import {
   ToolLayoutContent,
   ToolLayoutFooter,
   ToolLayoutToolbar,
+  type Icon,
 } from './shared';
 import { ScrollArea } from './ui/scroll-area';
 import {
@@ -90,6 +90,11 @@ function isLossless(format: AudioConvertFormat) {
   return AUDIO_CONVERT_FORMATS.find((item) => item.value === format)?.lossless ?? false;
 }
 
+// 空态用已安装的 lucide 收件箱，避开侧栏 Waveform；ToolEmptyState 只接受 phosphor 图标。
+const emptyStateIcon = (({ className }: { className?: string }) => (
+  <LuInbox className={className} aria-hidden />
+)) as unknown as Icon;
+
 export default function AudioConvertTool({ active }: { active?: boolean }) {
   const { t } = useTranslation();
   const [sources, setSources] = useState<SourceItem[]>([]);
@@ -109,7 +114,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   sourcesRef.current = sources;
 
   const lossless = isLossless(format);
-  const toolsAvailable = toolsReady === true && !isAudioConvertBackendMissing();
+  const toolsAvailable = toolsReady === true;
 
   useEffect(() => {
     let canceledRequest = false;
@@ -121,19 +126,12 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       .catch((error) => {
         if (canceledRequest) return;
         setToolsReady(false);
-        if (
-          isAudioConvertBackendMissing() ||
-          String(error).includes(AUDIO_CONVERT_BACKEND_MISSING)
-        ) {
-          setFrontendError(t('audioConvertTool.backendMissing'));
-          return;
-        }
         setFrontendError(formatBackendError(error));
       });
     return () => {
       canceledRequest = true;
     };
-  }, [t]);
+  }, []);
 
   const scanSources = useCallback(
     async (paths: string[]) => {
@@ -164,10 +162,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
           }),
         );
       } catch (error) {
-        const detail =
-          isAudioConvertBackendMissing() || String(error).includes(AUDIO_CONVERT_BACKEND_MISSING)
-            ? t('audioConvertTool.backendMissing')
-            : formatBackendError(error);
+        const detail = formatBackendError(error);
         setSources((current) =>
           current.map((item) =>
             paths.includes(item.path) ? { ...item, status: 'failed', detail } : item,
@@ -175,7 +170,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
         );
       }
     },
-    [t],
+    [],
   );
 
   const addPaths = useCallback(
@@ -319,11 +314,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       );
       if (result.cancelled) setCanceled(true);
     } catch (error) {
-      setFrontendError(
-        isAudioConvertBackendMissing() || String(error).includes(AUDIO_CONVERT_BACKEND_MISSING)
-          ? t('audioConvertTool.backendMissing')
-          : formatBackendError(error),
-      );
+      setFrontendError(formatBackendError(error));
     } finally {
       setExporting(false);
     }
@@ -336,7 +327,6 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     lossless,
     sampleRate,
     sources,
-    t,
     toolsAvailable,
   ]);
 
@@ -419,7 +409,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
           }`}
           {...fileDrop.dropProps}
         >
-          {toolsReady === false && !isAudioConvertBackendMissing() ? (
+          {toolsReady === false ? (
             <div
               role="alert"
               className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-[11px] leading-4 text-muted-foreground"
@@ -480,13 +470,13 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                           {item.name}
                         </span>
                         <span className="flex-none text-[10px] text-muted-foreground">
-                          {sourceStatusLabel(item, t)}
+                          {sourceStatusLabel(item, t, exporting)}
                         </span>
                         {failureCount ? (
                           <button
                             type="button"
                             onClick={() => toggleExpanded(item.path)}
-                            className="flex-none rounded px-1 text-[10px] text-muted-foreground underline-offset-2 hover:underline"
+                            className="-mx-1 -my-1 inline-flex min-h-7 flex-none items-center rounded px-2 text-[10px] text-muted-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
                             aria-expanded={isExpanded}
                           >
                             {t('audioConvertTool.failureDetails', { total: failureCount })}
@@ -527,7 +517,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
             </ScrollArea>
           ) : (
             <ToolEmptyState
-              icon={MusicNotes}
+              icon={emptyStateIcon}
               title={t('audioConvertTool.emptyTitle')}
               hint={t('audioConvertTool.emptyHint')}
             />
@@ -674,15 +664,8 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   );
 }
 
-function sourceStatusLabel(item: SourceItem, t: TFunction) {
-  const progress = item.progress;
-  if (progress && progress.total > 0) {
-    const parts = [t('audioConvertTool.progress', progress)];
-    if (item.result?.failed) parts.push(t('audioConvertTool.resultFailed', { total: item.result.failed }));
-    if (item.result?.renamed) parts.push(t('audioConvertTool.resultRenamed', { total: item.result.renamed }));
-    return parts.join(' · ');
-  }
-  if (item.result) {
+function sourceStatusLabel(item: SourceItem, t: TFunction, exporting: boolean) {
+  if (item.result && !exporting) {
     if (item.result.skipped && !item.result.succeeded && !item.result.failed) {
       return t('audioConvertTool.emptyFolderNote');
     }
@@ -690,6 +673,10 @@ function sourceStatusLabel(item: SourceItem, t: TFunction) {
     if (item.result.failed) parts.push(t('audioConvertTool.resultFailed', { total: item.result.failed }));
     if (item.result.renamed) parts.push(t('audioConvertTool.resultRenamed', { total: item.result.renamed }));
     return parts.join(' · ');
+  }
+  const progress = item.progress;
+  if (progress && progress.total > 0) {
+    return t('audioConvertTool.progress', progress);
   }
   switch (item.status) {
     case 'scanning':
