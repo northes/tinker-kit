@@ -26,6 +26,7 @@ import {
   TextT,
   Translate,
   Trash,
+  Waveform,
 } from '@phosphor-icons/react';
 import type { ToolDefinition } from '../components/SettingsPage';
 import { type Icon, type ToolId } from '../components/shared';
@@ -148,6 +149,14 @@ export const tools: ToolDefinition[] = [
     icon: ImageIcon,
     keywords:
       'image picture crop expand quality compress png jpg jpeg svg webp 图片 裁剪 扩充 质量 压缩 导出',
+  },
+  {
+    id: 'audio-convert' as const,
+    nameKey: 'tools.audio-convert.name',
+    descriptionKey: 'tools.audio-convert.description',
+    icon: Waveform,
+    keywords:
+      'audio convert transcode mp3 m4a aac wav flac ogg opus aiff alac ac3 wma ffmpeg 音频 转换 转码 批量 格式',
   },
   {
     id: 'diff' as const,
@@ -357,6 +366,14 @@ export const paletteItems: PaletteItem[] = [
     icon: ImageIcon,
     keywords: 'image picture crop expand 图片 裁剪 扩充 打开工具',
     page: 'image',
+  },
+  {
+    id: 'open:audio-convert',
+    labelKey: 'commands.openAudioConvert',
+    groupKey: 'groups.tools',
+    icon: Waveform,
+    keywords: 'audio convert mp3 m4a wav flac ogg opus 音频 转换 格式 打开工具',
+    page: 'audio-convert',
   },
   {
     id: 'open:image-manager',

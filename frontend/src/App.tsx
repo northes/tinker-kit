@@ -224,6 +224,8 @@ const QrCodeTool = lazy(() => import('./components/QrCodeTool'));
 
 const ImageTool = lazy(() => import('./components/ImageTool'));
 
+const AudioConvertTool = lazy(() => import('./components/AudioConvertTool'));
+
 const ImageManagerTool = lazy(() => import('./components/ImageManagerTool'));
 
 const ServiceManagerTool = lazy(() => import('./components/ServiceManagerTool'));
@@ -1268,6 +1270,8 @@ function AppShell() {
         return <QrCodeTool active={active} pending={pending} clearPending={clearDelivered} />;
       case 'image':
         return <ImageTool active={active} pending={pending} clearPending={clearDelivered} />;
+      case 'audio-convert':
+        return <AudioConvertTool active={active} />;
       case 'image-manager':
         return (
           <ImageManagerTool

@@ -47,6 +47,7 @@ export type ToolId =
   | 'url'
   | 'qrcode'
   | 'image'
+  | 'audio-convert'
   | 'image-manager'
   | 'service-manager'
   | 'ssh-files'

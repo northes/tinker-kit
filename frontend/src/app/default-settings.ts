@@ -34,6 +34,7 @@ export const defaultSettings: Settings = {
     { id: 'url', enabled: true },
     { id: 'qrcode', enabled: true },
     { id: 'image', enabled: true },
+    { id: 'audio-convert', enabled: true },
     { id: 'diff', enabled: true },
     { id: 'text-generator', enabled: true },
     { id: 'image-manager', enabled: true },
