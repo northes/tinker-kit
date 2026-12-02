@@ -94,6 +94,7 @@ func main() {
 	updateService := NewUpdateService(currentVersion)
 	fileService := NewFileService(cfgService)
 	imageService := NewImageService(cfgService)
+	audioConvertService := NewAudioConvertService()
 	taskScheduler := newTaskScheduler(cfgService.Get().TaskConcurrency)
 	fileService.setTaskScheduler(taskScheduler)
 	imageService.setTaskScheduler(taskScheduler)
@@ -121,6 +122,7 @@ func main() {
 			application.NewService(updateService),
 			application.NewService(fileService),
 			application.NewService(imageService),
+			application.NewService(audioConvertService),
 			application.NewService(serviceManagerService),
 			application.NewService(portService),
 			application.NewService(jsonPipelineService),

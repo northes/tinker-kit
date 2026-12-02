@@ -125,7 +125,7 @@ const (
 	maxServiceLogCollapseLines     = 200
 )
 
-var defaultSidebarToolIDs = []string{"json", "time-convert", "date-calculator", "real-time", "text", "base64", "jwt", "url", "qrcode", "image", "diff", "text-generator", "image-manager", "ssh-files", "service-manager", "ports", "port-forwards", "network-test"}
+var defaultSidebarToolIDs = []string{"json", "time-convert", "date-calculator", "real-time", "text", "base64", "jwt", "url", "qrcode", "image", "audio-convert", "diff", "text-generator", "image-manager", "ssh-files", "service-manager", "ports", "port-forwards", "network-test"}
 
 type TextGeneratorSource struct {
 	ID      string `json:"id"`
