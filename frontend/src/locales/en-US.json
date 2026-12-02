@@ -800,6 +800,9 @@
     "selectFilesTitle": "Choose audio files or folders",
     "clearList": "Clear list",
     "removeSource": "Remove {{name}}",
+    "openSourceFolder": "Open containing folder",
+    "openExportFolder": "Open export folder",
+    "folderOpenFailed": "Could not open folder",
     "emptyTitle": "No audio yet",
     "emptyHint": "Choose files or folders, or drop audio here",
     "scanning": "Counting",
@@ -2225,7 +2228,9 @@
       "outputWriteFailed": "Failed to write export file: {{detail}}",
       "outputNameExhausted": "Could not pick a unique export file name",
       "convertFailed": "Conversion failed: {{detail}}",
-      "exportAlreadyRunning": "An export is already in progress"
+      "exportAlreadyRunning": "An export is already in progress",
+      "folderUnavailable": "No folder to open",
+      "folderOpenFailed": "Could not open folder: {{detail}}"
     },
     "json": {
       "resultExpired": "The pipeline result has expired. Run the pipeline again.",

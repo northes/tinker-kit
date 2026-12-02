@@ -313,6 +313,38 @@ func TestProbeToolsReportsEachBinary(t *testing.T) {
 	}
 }
 
+func TestOpenConvertFolderUsesInjectedOpener(t *testing.T) {
+	service := newTestAudioService(t)
+
+	var opened []string
+	service.openFolder = func(path string) error {
+		opened = append(opened, path)
+		return nil
+	}
+	if err := service.OpenConvertFolder("/tmp/audio/Album"); err != nil {
+		t.Fatalf("open folder: %v", err)
+	}
+	if len(opened) != 1 || opened[0] != "/tmp/audio/Album" {
+		t.Fatalf("opened paths = %v", opened)
+	}
+
+	if err := service.OpenConvertFolder("   "); err == nil {
+		t.Fatal("empty path must fail")
+	} else if key := localizedErrorKey(err); key != "errors.audio.folderUnavailable" {
+		t.Fatalf("empty path key = %q", key)
+	}
+
+	cause := errors.New("boom")
+	service.openFolder = func(string) error { return cause }
+	err := service.OpenConvertFolder("/tmp/audio")
+	if key := localizedErrorKey(err); key != "errors.audio.folderOpenFailed" {
+		t.Fatalf("failure key = %q", key)
+	}
+	if !errors.Is(err, cause) {
+		t.Fatalf("failure must wrap cause: %v", err)
+	}
+}
+
 func TestConvertExportMissingTools(t *testing.T) {
 	service := newTestAudioService(t)
 	service.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }

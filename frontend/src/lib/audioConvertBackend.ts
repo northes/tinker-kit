@@ -5,6 +5,7 @@ import {
   ConvertExport,
   CountAudiosInFolder,
   CountAudiosInPath,
+  OpenConvertFolder,
   ProbeInputKind,
   ProbeTools,
 } from '../../bindings/tinkerkit/audioconvertservice';
@@ -90,6 +91,7 @@ export type AudioConvertBackend = {
   countInFolder: (path: string) => Promise<number>;
   convertExport: (request: AudioConvertExportRequest) => Promise<AudioConvertExportResult>;
   cancelExport: (runID: string) => Promise<void>;
+  openFolder: (path: string) => Promise<void>;
 };
 
 function normalizeExportResult(result: AudioExportResult): AudioConvertExportResult {
@@ -130,6 +132,7 @@ const backend: AudioConvertBackend = {
       }),
     ),
   cancelExport: (runID) => CancelExport(runID),
+  openFolder: (path) => OpenConvertFolder(path),
 };
 
 export function getAudioConvertBackend(): Promise<AudioConvertBackend> {

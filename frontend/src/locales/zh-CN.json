@@ -800,6 +800,9 @@
     "selectFilesTitle": "选择音频文件或文件夹",
     "clearList": "清空列表",
     "removeSource": "移除 {{name}}",
+    "openSourceFolder": "打开所在目录",
+    "openExportFolder": "打开导出文件夹",
+    "folderOpenFailed": "打开文件夹失败",
     "emptyTitle": "还没有音频",
     "emptyHint": "选择文件或文件夹，或把音频拖进这里",
     "scanning": "统计中",
@@ -2225,7 +2228,9 @@
       "outputWriteFailed": "写入导出文件失败：{{detail}}",
       "outputNameExhausted": "无法为导出文件生成唯一名称",
       "convertFailed": "转换失败：{{detail}}",
-      "exportAlreadyRunning": "已有导出任务在进行中"
+      "exportAlreadyRunning": "已有导出任务在进行中",
+      "folderUnavailable": "没有可打开的文件夹路径",
+      "folderOpenFailed": "无法打开文件夹：{{detail}}"
     },
     "json": {
       "resultExpired": "流水线结果已过期，请重新执行",

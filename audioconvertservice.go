@@ -73,6 +73,7 @@ type audioExportProgress struct {
 type AudioConvertService struct {
 	lookPath     func(string) (string, error)
 	command      func(context.Context, string, ...string) *exec.Cmd
+	openFolder   func(string) error
 	probeWorkers func(int) int
 	emitProgress func(audioExportProgress)
 	exportSlot   chan struct{}
@@ -85,6 +86,7 @@ func NewAudioConvertService() *AudioConvertService {
 	return &AudioConvertService{
 		lookPath:     exec.LookPath,
 		command:      exec.CommandContext,
+		openFolder:   openLocalFolder,
 		probeWorkers: defaultAudioProbeWorkers,
 		exportSlot:   make(chan struct{}, 1),
 		runs:         make(map[string]context.CancelFunc),
@@ -119,6 +121,19 @@ func (p audioToolPaths) ready() bool { return p.ffmpeg != "" && p.ffprobe != "" 
 func (s *AudioConvertService) ProbeTools() AudioToolAvailability {
 	paths := s.findTools()
 	return AudioToolAvailability{FFmpeg: paths.ffmpeg != "", FFprobe: paths.ffprobe != ""}
+}
+
+// OpenConvertFolder 在系统文件管理器中打开一个来源或导出目录。
+// 传入文件时打开其所在目录，传入目录时打开目录本身。只做只读动作，不影响导出状态。
+func (s *AudioConvertService) OpenConvertFolder(path string) error {
+	target := strings.TrimSpace(path)
+	if target == "" {
+		return userError("errors.audio.folderUnavailable")
+	}
+	if err := s.openFolder(target); err != nil {
+		return userErrorCause("errors.audio.folderOpenFailed", err)
+	}
+	return nil
 }
 
 // CountAudiosInPath 对普通文件返回 0 或 1，对目录递归统计音频文件。

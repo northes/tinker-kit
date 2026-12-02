@@ -39,6 +39,14 @@ export function CountAudiosInPath(path: string): $CancellablePromise<number> {
 }
 
 /**
+ * OpenConvertFolder 在系统文件管理器中打开一个来源或导出目录。
+ * 传入文件时打开其所在目录，传入目录时打开目录本身。只做只读动作，不影响导出状态。
+ */
+export function OpenConvertFolder(path: string): $CancellablePromise<void> {
+    return $Call.ByID(3661347827, path);
+}
+
+/**
  * ProbeInputKind 返回路径对应的来源类型 file 或 folder。符号链接不跟随。
  */
 export function ProbeInputKind(path: string): $CancellablePromise<string> {

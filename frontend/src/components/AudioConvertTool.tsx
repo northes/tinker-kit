@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dialogs } from '@wailsio/runtime';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Copy, FolderSimple, MusicNotes, SpinnerGap, WarningCircle, X } from '@phosphor-icons/react';
+import {
+  Copy,
+  FolderOpen,
+  FolderSimple,
+  MusicNotes,
+  SpinnerGap,
+  WarningCircle,
+  X,
+} from '@phosphor-icons/react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { LuInbox } from 'react-icons/lu';
@@ -123,6 +131,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   const [toolsReady, setToolsReady] = useState<boolean | null>(null);
   const [frontendError, setFrontendError] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [exportFolder, setExportFolder] = useState('');
   const [canceled, setCanceled] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
@@ -239,6 +248,18 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     onError: (error) => setFrontendError(formatBackendError(error)),
   });
 
+  const openFolder = useCallback(
+    async (path: string) => {
+      try {
+        const backend = await getAudioConvertBackend();
+        await backend.openFolder(path);
+      } catch {
+        toast.add({ title: t('audioConvertTool.folderOpenFailed'), type: 'error' });
+      }
+    },
+    [t],
+  );
+
   const removeSource = useCallback((path: string) => {
     setSources((current) => current.filter((item) => item.path !== path));
     setExpanded((current) => current.filter((item) => item !== path));
@@ -300,6 +321,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
         sampleRate: sampleRate === SOURCE_VALUE ? 0 : Number(sampleRate),
         channels: channels === SOURCE_VALUE ? 0 : Number(channels),
       });
+      setExportFolder(outputDir);
       setSources((current) =>
         current.map((item, index) => {
           const row = result.items[index];
@@ -544,6 +566,15 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                         ) : null}
                         <button
                           type="button"
+                          onClick={() => void openFolder(item.path)}
+                          aria-label={t('audioConvertTool.openSourceFolder')}
+                          title={t('audioConvertTool.openSourceFolder')}
+                          className="flex size-5 flex-none items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          <FolderOpen className="size-3" weight="regular" aria-hidden />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => removeSource(item.path)}
                           aria-label={t('audioConvertTool.removeSource', { name: item.name })}
                           title={t('audioConvertTool.removeSource', { name: item.name })}
@@ -721,6 +752,14 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
             {canceled ? <span>{t('audioConvertTool.canceledHint')}</span> : null}
           </div>
           <div className="flex flex-none items-center gap-1.5">
+            {exportFolder ? (
+              <ToolActionButton
+                label={t('audioConvertTool.openExportFolder')}
+                icon={FolderOpen}
+                variant="secondary"
+                onPress={() => void openFolder(exportFolder)}
+              />
+            ) : null}
             <ToolActionButton
               label={t('audioConvertTool.export')}
               variant="primary"
