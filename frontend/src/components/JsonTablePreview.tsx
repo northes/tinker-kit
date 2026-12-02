@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Columns, MagnifyingGlass } from '@phosphor-icons/react';
+import { Columns } from '@phosphor-icons/react';
 import { createJsonTableExpansion, jsonTableExpandPathFrame } from '../lib/json-table-expansion';
 import {
   jsonTableSearchHitCellKey,
@@ -145,9 +145,8 @@ export function JsonTablePreview({
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   const tableScrollers = useRef(new Map<string, (rowIndex: number) => void>());
   const shellRef = useRef<HTMLDivElement>(null);
-  const searchButtonRef = useRef<HTMLButtonElement>(null);
   const searchPanelRef = useRef<HTMLDivElement>(null);
-  const pendingSearchButtonFocus = useRef(false);
+  const pendingSearchFocus = useRef(false);
   // 关闭会卸掉输入框，blur 会把草稿写回。置位后丢掉非空回写。
   const closingSearchRef = useRef(false);
   // 点表格单元格后焦点常落到 body；用它区分当前要响应 ⌘F 的预览实例。
@@ -380,7 +379,7 @@ export function JsonTablePreview({
 
   const closeSearch = useCallback(() => {
     closingSearchRef.current = true;
-    pendingSearchButtonFocus.current = true;
+    pendingSearchFocus.current = true;
     setSearchOpen(false);
     setSearchPatch({ search: '' });
   }, [setSearchPatch]);
@@ -394,9 +393,12 @@ export function JsonTablePreview({
   }, [searchOpen]);
 
   useEffect(() => {
-    if (searchOpen || !pendingSearchButtonFocus.current) return;
-    pendingSearchButtonFocus.current = false;
-    searchButtonRef.current?.focus();
+    if (searchOpen || !pendingSearchFocus.current) return;
+    pendingSearchFocus.current = false;
+    // 查找按钮已移除：有列菜单就回落到它，否则停在表格 shell，避免焦点落到被遮住的编辑器。
+    const columnsTrigger = shellRef.current?.querySelector<HTMLElement>('.json-table-columns-trigger');
+    if (columnsTrigger) columnsTrigger.focus();
+    else shellRef.current?.focus();
   }, [searchOpen]);
 
   useEffect(() => {
@@ -473,9 +475,15 @@ export function JsonTablePreview({
     return null;
   }
 
+  const showColumnMenu = isObjectArray(value);
+
   return (
     <JsonTablePreviewContext.Provider value={ctxValue}>
-      <div ref={shellRef} className="json-table-shell relative flex h-full min-h-0 min-w-0 flex-col">
+      <div
+        ref={shellRef}
+        tabIndex={-1}
+        className="json-table-shell relative flex h-full min-h-0 min-w-0 flex-col outline-none"
+      >
         <ScrollArea
           className="json-table-scroll-host min-h-0 flex-1"
           edgeOverlay
@@ -484,35 +492,24 @@ export function JsonTablePreview({
         >
           <TableBody value={value} t={t} />
         </ScrollArea>
-        <div className="pointer-events-none absolute top-2 right-11 z-30 flex max-w-[calc(100%-3.5rem)] items-start justify-end gap-1">
-          {searchOpen ? (
-            <div
-              ref={searchPanelRef}
-              className="pointer-events-auto min-w-0 flex-1 overflow-x-auto rounded-[var(--radius)] border border-border bg-popover text-popover-foreground shadow-md"
-            >
-              <JsonTableSearchBar t={t} controller={searchController} onClose={closeSearch} />
-            </div>
-          ) : (
-            <Button
-              ref={searchButtonRef}
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="pointer-events-auto"
-              aria-label={t('searchPanel.find')}
-              title={t('searchPanel.find')}
-              aria-expanded={searchOpen}
-              onClick={openSearch}
-            >
-              <MagnifyingGlass weight="regular" />
-            </Button>
-          )}
-          {isObjectArray(value) ? (
-            <div className="pointer-events-auto">
-              <JsonTableColumnMenu value={value} t={t} />
-            </div>
-          ) : null}
-        </div>
+        {showColumnMenu ? (
+          <div className="absolute top-2 right-11 z-30">
+            <JsonTableColumnMenu value={value} t={t} />
+          </div>
+        ) : null}
+        {searchOpen ? (
+          <div
+            ref={searchPanelRef}
+            className={`pointer-events-auto absolute top-2 z-30 w-[26rem] min-w-0 overflow-x-auto rounded-[var(--radius)] border border-border bg-popover text-popover-foreground shadow-md ${
+              // 有列菜单时让开它（right-11 + 28px + 8px）；无列菜单时只避开右侧切换按钮。
+              showColumnMenu
+                ? 'right-20 max-w-[calc(100%-5.75rem)]'
+                : 'right-11 max-w-[calc(100%-3.5rem)]'
+            }`}
+          >
+            <JsonTableSearchBar t={t} controller={searchController} onClose={closeSearch} />
+          </div>
+        ) : null}
       </div>
     </JsonTablePreviewContext.Provider>
   );
