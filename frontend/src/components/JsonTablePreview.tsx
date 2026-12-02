@@ -150,6 +150,8 @@ export function JsonTablePreview({
   const pendingSearchButtonFocus = useRef(false);
   // 关闭会卸掉输入框，blur 会把草稿写回。置位后丢掉非空回写。
   const closingSearchRef = useRef(false);
+  // 点表格单元格后焦点常落到 body；用它区分当前要响应 ⌘F 的预览实例。
+  const lastPointerInShell = useRef(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
@@ -405,16 +407,27 @@ export function JsonTablePreview({
   }, [active, setSearchPatch]);
 
   useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell || !active) return;
+    const onPointerDown = (event: PointerEvent) => {
+      lastPointerInShell.current = shell.contains(event.target as Node);
+    };
+    shell.addEventListener('pointerdown', onPointerDown, true);
+    return () => shell.removeEventListener('pointerdown', onPointerDown, true);
+  }, [active]);
+
+  useEffect(() => {
     if (!active) return;
-    // 捕获阶段先于被遮住的 CodeMirror。只接管本 pane；焦点在 body 时也打开。
+    // 捕获阶段先于被遮住的 CodeMirror。只接管本 pane；点过本表格后 body 焦点也可打开。
     const onKeyDown = (event: KeyboardEvent) => {
-      const pane = shellRef.current?.closest('.json-pane-editor');
-      if (!pane) return;
+      const shell = shellRef.current;
+      const pane = shell?.closest('.json-pane-editor');
+      if (!shell || !pane) return;
       const activeEl = document.activeElement;
       const inPane = activeEl instanceof Node && pane.contains(activeEl);
       const onBody = activeEl === document.body;
       if (event.key === 'Escape') {
-        if (!searchOpen || !inPane) return;
+        if (!searchOpen) return;
         event.preventDefault();
         event.stopPropagation();
         closeSearch();
@@ -425,7 +438,10 @@ export function JsonTablePreview({
         !event.altKey &&
         !event.shiftKey &&
         event.key.toLowerCase() === 'f';
-      if (!findShortcut || (!inPane && !onBody)) return;
+      if (!findShortcut) return;
+      const targetThisPreview =
+        inPane || (onBody && lastPointerInShell.current) || shell.contains(activeEl);
+      if (!targetThisPreview) return;
       event.preventDefault();
       event.stopPropagation();
       openSearch();
@@ -468,20 +484,21 @@ export function JsonTablePreview({
         >
           <TableBody value={value} t={t} />
         </ScrollArea>
-        {searchOpen ? (
-          <div
-            ref={searchPanelRef}
-            className="absolute top-2 right-11 z-30 w-[min(26rem,calc(100%-3.5rem))] rounded-[var(--radius)] border border-border bg-popover text-popover-foreground shadow-md"
-          >
-            <JsonTableSearchBar t={t} controller={searchController} onClose={closeSearch} />
-          </div>
-        ) : (
-          <div className="absolute top-2 right-11 z-30 flex items-center gap-1">
+        <div className="pointer-events-none absolute top-2 right-11 z-30 flex max-w-[calc(100%-3.5rem)] items-start justify-end gap-1">
+          {searchOpen ? (
+            <div
+              ref={searchPanelRef}
+              className="pointer-events-auto min-w-0 flex-1 overflow-x-auto rounded-[var(--radius)] border border-border bg-popover text-popover-foreground shadow-md"
+            >
+              <JsonTableSearchBar t={t} controller={searchController} onClose={closeSearch} />
+            </div>
+          ) : (
             <Button
               ref={searchButtonRef}
               type="button"
               variant="ghost"
               size="icon-sm"
+              className="pointer-events-auto"
               aria-label={t('searchPanel.find')}
               title={t('searchPanel.find')}
               aria-expanded={searchOpen}
@@ -489,9 +506,13 @@ export function JsonTablePreview({
             >
               <MagnifyingGlass weight="regular" />
             </Button>
-            {isObjectArray(value) ? <JsonTableColumnMenu value={value} t={t} /> : null}
-          </div>
-        )}
+          )}
+          {isObjectArray(value) ? (
+            <div className="pointer-events-auto">
+              <JsonTableColumnMenu value={value} t={t} />
+            </div>
+          ) : null}
+        </div>
       </div>
     </JsonTablePreviewContext.Provider>
   );
