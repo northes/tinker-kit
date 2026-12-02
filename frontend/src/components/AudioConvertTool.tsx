@@ -393,13 +393,41 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     return { folders, files, totalAudio, scanning };
   }, [sources]);
 
-  const formatOptions = useMemo(
+  const formatItems = useMemo(
     () =>
-      AUDIO_CONVERT_FORMATS.map((item) => (
-        <SelectItem key={item.value} value={item.value}>
-          {t(`audioConvertTool.formats.${item.value}`)}
-        </SelectItem>
-      )),
+      AUDIO_CONVERT_FORMATS.map((item) => ({
+        value: item.value,
+        label: t(`audioConvertTool.formats.${item.value}`),
+      })),
+    [t],
+  );
+
+  const bitrateItems = useMemo(
+    () =>
+      AUDIO_CONVERT_BITRATES.map((value) => ({
+        value: String(value),
+        label: t('audioConvertTool.bitrateValue', { value }),
+      })),
+    [t],
+  );
+
+  const sampleRateItems = useMemo(
+    () => [
+      { value: SOURCE_VALUE, label: t('audioConvertTool.followSource') },
+      ...SAMPLE_RATES.map((value) => ({
+        value: String(value),
+        label: t('audioConvertTool.sampleRateValue', { value: value / 1000 }),
+      })),
+    ],
+    [t],
+  );
+
+  const channelItems = useMemo(
+    () => [
+      { value: SOURCE_VALUE, label: t('audioConvertTool.followSource') },
+      { value: '1', label: t('audioConvertTool.channelMono') },
+      { value: '2', label: t('audioConvertTool.channelStereo') },
+    ],
     [t],
   );
 
@@ -600,6 +628,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
           <ToolHeaderField label={t('audioConvertTool.format')} htmlFor="audio-convert-format">
             <Select
               value={format}
+              items={formatItems}
               onValueChange={(value) => {
                 if (value) setFormat(value as AudioConvertFormat);
               }}
@@ -614,7 +643,13 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectGroup>{formatOptions}</SelectGroup>
+                <SelectGroup>
+                  {formatItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
               </SelectContent>
             </Select>
           </ToolHeaderField>
@@ -622,6 +657,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
             <ToolHeaderField label={t('audioConvertTool.bitrate')} htmlFor="audio-convert-bitrate">
               <Select
                 value={String(bitrate)}
+                items={bitrateItems}
                 onValueChange={(value) => {
                   if (value) setBitrate(Number(value));
                 }}
@@ -637,9 +673,9 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    {AUDIO_CONVERT_BITRATES.map((value) => (
-                      <SelectItem key={value} value={String(value)}>
-                        {t('audioConvertTool.bitrateValue', { value })}
+                    {bitrateItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
                       </SelectItem>
                     ))}
                   </SelectGroup>
@@ -648,7 +684,11 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
             </ToolHeaderField>
           )}
           <ToolHeaderField label={t('audioConvertTool.sampleRate')} htmlFor="audio-convert-sample-rate">
-            <Select value={sampleRate} onValueChange={(value) => value && setSampleRate(value)}>
+            <Select
+              value={sampleRate}
+              items={sampleRateItems}
+              onValueChange={(value) => value && setSampleRate(value)}
+            >
               <SelectTrigger
                 id="audio-convert-sample-rate"
                 size="sm"
@@ -660,10 +700,9 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  <SelectItem value={SOURCE_VALUE}>{t('audioConvertTool.followSource')}</SelectItem>
-                  {SAMPLE_RATES.map((value) => (
-                    <SelectItem key={value} value={String(value)}>
-                      {t('audioConvertTool.sampleRateValue', { value: value / 1000 })}
+                  {sampleRateItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -671,7 +710,11 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
             </Select>
           </ToolHeaderField>
           <ToolHeaderField label={t('audioConvertTool.channels')} htmlFor="audio-convert-channels">
-            <Select value={channels} onValueChange={(value) => value && setChannels(value)}>
+            <Select
+              value={channels}
+              items={channelItems}
+              onValueChange={(value) => value && setChannels(value)}
+            >
               <SelectTrigger
                 id="audio-convert-channels"
                 size="sm"
@@ -683,9 +726,11 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  <SelectItem value={SOURCE_VALUE}>{t('audioConvertTool.followSource')}</SelectItem>
-                  <SelectItem value="1">{t('audioConvertTool.channelMono')}</SelectItem>
-                  <SelectItem value="2">{t('audioConvertTool.channelStereo')}</SelectItem>
+                  {channelItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
                 </SelectGroup>
               </SelectContent>
             </Select>
