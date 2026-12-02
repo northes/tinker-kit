@@ -193,6 +193,7 @@ test('预览组件在 active 为 false 时不渲染', () => {
     DropdownMenuContent: 'content',
     DropdownMenuCheckboxItem: 'item',
     Columns: () => null,
+    MagnifyingGlass: () => null,
     planJsonTableColumns: () => [],
     useJsonTablePreviewContext: () => {
       throw new Error('unused');

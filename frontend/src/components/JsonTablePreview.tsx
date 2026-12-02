@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Columns } from '@phosphor-icons/react';
+import { Columns, MagnifyingGlass } from '@phosphor-icons/react';
 import { createJsonTableExpansion, jsonTableExpandPathFrame } from '../lib/json-table-expansion';
 import {
   jsonTableSearchHitCellKey,
@@ -99,18 +99,17 @@ function JsonTableColumnMenu({
         render={
           <Button
             type="button"
-            variant="outline"
-            size="xs"
+            variant="ghost"
+            size="icon-sm"
             className="json-table-columns-trigger shrink-0"
             aria-label={t('jsonTool.tableColumns')}
             title={t('jsonTool.tableColumns')}
           />
         }
       >
-        <Columns weight="regular" className="size-4" />
-        <span className="ml-1.5">{t('jsonTool.tableColumns')}</span>
+        <Columns weight="regular" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="max-h-64">
+      <DropdownMenuContent align="end" className="max-h-64">
         {columns.map((col) => (
           <DropdownMenuCheckboxItem
             key={col.id}
@@ -145,6 +144,13 @@ export function JsonTablePreview({
   const [layerStore] = useState(createJsonTableLayerStore);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   const tableScrollers = useRef(new Map<string, (rowIndex: number) => void>());
+  const shellRef = useRef<HTMLDivElement>(null);
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
+  const searchPanelRef = useRef<HTMLDivElement>(null);
+  const pendingSearchButtonFocus = useRef(false);
+  // 关闭会卸掉输入框，blur 会把草稿写回。置位后丢掉非空回写。
+  const closingSearchRef = useRef(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
     if (!viewport) return;
@@ -189,6 +195,7 @@ export function JsonTablePreview({
 
   const setSearchPatch = useCallback(
     (patch: Partial<JsonTableSearchOptions>) => {
+      if (closingSearchRef.current && patch.search !== undefined && patch.search !== '') return;
       const next = { ...searchOptions, ...patch };
       if (
         next.search === searchOptions.search &&
@@ -364,6 +371,74 @@ export function JsonTablePreview({
     ],
   );
 
+  const openSearch = useCallback(() => {
+    closingSearchRef.current = false;
+    setSearchOpen(true);
+  }, []);
+
+  const closeSearch = useCallback(() => {
+    closingSearchRef.current = true;
+    pendingSearchButtonFocus.current = true;
+    setSearchOpen(false);
+    setSearchPatch({ search: '' });
+  }, [setSearchPatch]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const input = searchPanelRef.current?.querySelector('input');
+    if (!(input instanceof HTMLInputElement)) return;
+    input.focus();
+    input.select();
+  }, [searchOpen]);
+
+  useEffect(() => {
+    if (searchOpen || !pendingSearchButtonFocus.current) return;
+    pendingSearchButtonFocus.current = false;
+    searchButtonRef.current?.focus();
+  }, [searchOpen]);
+
+  useEffect(() => {
+    if (active) return;
+    closingSearchRef.current = true;
+    setSearchOpen(false);
+    setSearchPatch({ search: '' });
+  }, [active, setSearchPatch]);
+
+  useEffect(() => {
+    if (!active) return;
+    // 捕获阶段先于被遮住的 CodeMirror。只接管本 pane；焦点在 body 时也打开。
+    const onKeyDown = (event: KeyboardEvent) => {
+      const pane = shellRef.current?.closest('.json-pane-editor');
+      if (!pane) return;
+      const activeEl = document.activeElement;
+      const inPane = activeEl instanceof Node && pane.contains(activeEl);
+      const onBody = activeEl === document.body;
+      if (event.key === 'Escape') {
+        if (!searchOpen || !inPane) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeSearch();
+        return;
+      }
+      const findShortcut =
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'f';
+      if (!findShortcut || (!inPane && !onBody)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openSearch();
+      const input = searchPanelRef.current?.querySelector('input');
+      if (input instanceof HTMLInputElement) {
+        input.focus();
+        input.select();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [active, closeSearch, openSearch, searchOpen]);
+
   const ctxValue = useMemo(
     () => ({
       expansion,
@@ -377,17 +452,14 @@ export function JsonTablePreview({
     [expansion, layerStore, registerTableScroller, searchController, searchHitRanges, t, viewport],
   );
 
-  if (!active) return null;
+  if (!active) {
+    closingSearchRef.current = true;
+    return null;
+  }
 
   return (
     <JsonTablePreviewContext.Provider value={ctxValue}>
-      <div className="json-table-shell flex h-full min-h-0 min-w-0 flex-col">
-        <div className="flex min-w-0 items-stretch gap-2 border-b border-border px-2 py-1">
-          <div className="min-w-0 flex-1">
-            <JsonTableSearchBar t={t} controller={searchController} />
-          </div>
-          {isObjectArray(value) ? <JsonTableColumnMenu value={value} t={t} /> : null}
-        </div>
+      <div ref={shellRef} className="json-table-shell relative flex h-full min-h-0 min-w-0 flex-col">
         <ScrollArea
           className="json-table-scroll-host min-h-0 flex-1"
           edgeOverlay
@@ -396,6 +468,30 @@ export function JsonTablePreview({
         >
           <TableBody value={value} t={t} />
         </ScrollArea>
+        {searchOpen ? (
+          <div
+            ref={searchPanelRef}
+            className="absolute top-2 right-11 z-30 w-[min(26rem,calc(100%-3.5rem))] rounded-[var(--radius)] border border-border bg-popover text-popover-foreground shadow-md"
+          >
+            <JsonTableSearchBar t={t} controller={searchController} onClose={closeSearch} />
+          </div>
+        ) : (
+          <div className="absolute top-2 right-11 z-30 flex items-center gap-1">
+            <Button
+              ref={searchButtonRef}
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('searchPanel.find')}
+              title={t('searchPanel.find')}
+              aria-expanded={searchOpen}
+              onClick={openSearch}
+            >
+              <MagnifyingGlass weight="regular" />
+            </Button>
+            {isObjectArray(value) ? <JsonTableColumnMenu value={value} t={t} /> : null}
+          </div>
+        )}
       </div>
     </JsonTablePreviewContext.Provider>
   );

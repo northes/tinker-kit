@@ -54,9 +54,9 @@ export function JsonTableSearchBar({
   }, [draft, setOptions]);
 
   return (
-    <div className="json-table-search-bar flex min-w-0 flex-wrap items-center gap-1 px-2 py-1.5">
+    <div className="json-table-search-bar flex min-w-0 flex-nowrap items-center gap-1 px-2 py-1.5">
       <input
-        className="json-table-search-input min-w-[8rem] flex-1 rounded-md border border-input bg-background px-2 py-1 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="json-table-search-input min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
@@ -69,7 +69,7 @@ export function JsonTableSearchBar({
         placeholder={t('searchPanel.find')}
         aria-label={t('searchPanel.find')}
       />
-      <span className="json-table-search-count min-w-[4.5rem] text-center font-mono text-xs text-muted-foreground" aria-live="polite">
+      <span className="json-table-search-count min-w-[4.5rem] shrink-0 text-center font-mono text-xs text-muted-foreground" aria-live="polite">
         {countLabel}
       </span>
       <Button type="button" variant="ghost" size="icon-sm" title={t('searchPanel.previous')} aria-label={t('searchPanel.previous')} disabled={navigationDisabled} onClick={goPrevious}>
