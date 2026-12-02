@@ -66,11 +66,7 @@ function TableBody({ value, t }: { value: unknown; t: (key: string) => string })
     if (isObjectArray(value)) {
       return <JsonObjectArrayTable rows={value} tablePath="" stickyHeader />;
     }
-    return (
-      <ScrollArea className="json-table-preview" edgeOverlay>
-        <JsonKeyValueTable value={value} path="" />
-      </ScrollArea>
-    );
+    return <JsonKeyValueTable value={value} path="" />;
   }
   if (Object.keys(value).length === 0) {
     return (
@@ -79,11 +75,7 @@ function TableBody({ value, t }: { value: unknown; t: (key: string) => string })
       </div>
     );
   }
-  return (
-    <ScrollArea className="json-table-preview" edgeOverlay>
-      <JsonKeyValueTable value={value as Record<string, unknown>} path="" />
-    </ScrollArea>
-  );
+  return <JsonKeyValueTable value={value as Record<string, unknown>} path="" />;
 }
 
 function JsonTableColumnMenu({

@@ -242,7 +242,7 @@ export function JsonTableValueCell({
         {expanded && size > 0 ? (
           <div className="json-table-child" onClick={stopToggle}>
             {isArray && isObjectArray(value) ? (
-              <JsonObjectArrayTable rows={value} tablePath={path} stickyHeader={false} nested />
+              <JsonObjectArrayTable rows={value} tablePath={path} stickyHeader={false} />
             ) : (
               <JsonKeyValueTable value={value} path={path} depth={depth + 1} />
             )}
