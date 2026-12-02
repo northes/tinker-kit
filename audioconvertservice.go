@@ -7,6 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -70,6 +73,7 @@ type audioExportProgress struct {
 type AudioConvertService struct {
 	lookPath     func(string) (string, error)
 	command      func(context.Context, string, ...string) *exec.Cmd
+	probeWorkers func(int) int
 	emitProgress func(audioExportProgress)
 	exportSlot   chan struct{}
 	mu           sync.Mutex
@@ -79,10 +83,11 @@ type AudioConvertService struct {
 
 func NewAudioConvertService() *AudioConvertService {
 	return &AudioConvertService{
-		lookPath:   exec.LookPath,
-		command:    exec.CommandContext,
-		exportSlot: make(chan struct{}, 1),
-		runs:       make(map[string]context.CancelFunc),
+		lookPath:     exec.LookPath,
+		command:      exec.CommandContext,
+		probeWorkers: defaultAudioProbeWorkers,
+		exportSlot:   make(chan struct{}, 1),
+		runs:         make(map[string]context.CancelFunc),
 		emitProgress: func(progress audioExportProgress) {
 			if app := application.Get(); app != nil {
 				app.Event.Emit(audioExportProgressEvent, progress)
@@ -141,7 +146,30 @@ type audioInput struct {
 	relativePath string
 }
 
-// visitAudios 只把 ffprobe 确认的常规文件交给统计或导出。WalkDir 不会进入符号链接。
+type audioCandidate struct {
+	absolute string
+	relative string
+}
+
+// defaultAudioProbeWorkers 取 min(NumCPU, 8)，且不超过候选数。
+func defaultAudioProbeWorkers(jobs int) int {
+	workers := runtime.NumCPU()
+	if workers > 8 {
+		workers = 8
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	if jobs > 0 && workers > jobs {
+		workers = jobs
+	}
+	return workers
+}
+
+// visitAudios 只把确认含音频流的常规文件交给统计或导出。
+// 明显不是音频的扩展名直接跳过；其余文件用有限工作池并发探测。符号链接不跟随。
+// 回调发生在全部探测结束之后，并按相对路径排序，因此导出顺序稳定。
+// 取消或单个文件探测失败不会丢掉已经确认的结果。
 func (s *AudioConvertService) visitAudios(ctx context.Context, ffprobe string, item AudioExportItem, visit func(audioInput)) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -160,38 +188,36 @@ func (s *AudioConvertService) visitAudios(ctx context.Context, ffprobe string, i
 	if (item.Type == "folder" && !info.IsDir()) || (item.Type == "file" && info.IsDir()) {
 		return userError("errors.audio.inputTypeInvalid")
 	}
-	probe := func(absolute, relative string) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		output, err := s.command(ctx, ffprobe, audioFFprobeArgs(absolute)...).Output()
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
-				// ffprobe 也用非零退出码报告不能识别为媒体的常规文件。
-				return nil
-			}
-			return userErrorCause("errors.audio.probeFailed", err)
-		}
-		hasAudio, err := probeHasAudio(output)
-		if err != nil {
-			return userErrorCause("errors.audio.probeFailed", err)
-		}
-		if hasAudio {
-			visit(audioInput{path: absolute, relativePath: relative})
-		}
-		return nil
+	candidates, walkErr := collectAudioCandidates(ctx, path, info)
+	if walkErr != nil && ctx.Err() != nil {
+		return ctx.Err()
 	}
+	inputs, probeErr := s.probeAudioCandidates(ctx, ffprobe, candidates)
+	slices.SortFunc(inputs, func(a, b audioInput) int {
+		return strings.Compare(a.relativePath, b.relativePath)
+	})
+	for _, input := range inputs {
+		visit(input)
+	}
+	if walkErr != nil {
+		return walkErr
+	}
+	return probeErr
+}
+
+func collectAudioCandidates(ctx context.Context, root string, info os.FileInfo) ([]audioCandidate, error) {
 	if info.Mode().IsRegular() {
-		return probe(path, filepath.Base(path))
+		relative := filepath.Base(root)
+		if skipAudioProbeByExtension(relative) {
+			return nil, nil
+		}
+		return []audioCandidate{{absolute: root, relative: relative}}, nil
 	}
 	if !info.IsDir() {
-		return nil
+		return nil, nil
 	}
-	return filepath.WalkDir(path, func(current string, entry fs.DirEntry, walkErr error) error {
+	var candidates []audioCandidate
+	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return userErrorCause("errors.audio.inputReadFailed", walkErr)
 		}
@@ -201,12 +227,147 @@ func (s *AudioConvertService) visitAudios(ctx context.Context, ffprobe string, i
 		if !entry.Type().IsRegular() {
 			return nil
 		}
-		relative, err := filepath.Rel(path, current)
+		relative, err := filepath.Rel(root, current)
 		if err != nil {
 			return userErrorCause("errors.audio.inputReadFailed", err)
 		}
-		return probe(current, relative)
+		if skipAudioProbeByExtension(relative) {
+			return nil
+		}
+		candidates = append(candidates, audioCandidate{absolute: current, relative: relative})
+		return nil
 	})
+	return candidates, err
+}
+
+// probeAudioCandidates 并发探测候选文件。领取下一项前先看 ctx。
+// 取消或探测失败都不会丢掉已经确认的结果；探测失败只停止尚未领取的任务。
+func (s *AudioConvertService) probeAudioCandidates(ctx context.Context, ffprobe string, candidates []audioCandidate) ([]audioInput, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	workers := defaultAudioProbeWorkers(len(candidates))
+	if s.probeWorkers != nil {
+		workers = s.probeWorkers(len(candidates))
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(candidates) {
+		workers = len(candidates)
+	}
+
+	jobs := make(chan audioCandidate)
+	claimCtx, stopClaim := context.WithCancel(ctx)
+	defer stopClaim()
+
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		probeErr error
+		found    []audioInput
+	)
+	setErr := func(err error) {
+		if err == nil {
+			return
+		}
+		mu.Lock()
+		if probeErr == nil {
+			probeErr = err
+		}
+		mu.Unlock()
+		// 父 ctx 取消时子 ctx 会跟着结束。探测本身失败则停掉还没领取的任务。
+		if ctx.Err() == nil {
+			stopClaim()
+		}
+	}
+
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				if claimCtx.Err() != nil {
+					return
+				}
+				var (
+					candidate audioCandidate
+					ok        bool
+				)
+				select {
+				case <-claimCtx.Done():
+					return
+				case candidate, ok = <-jobs:
+					if !ok {
+						return
+					}
+				}
+				if claimCtx.Err() != nil {
+					return
+				}
+				input, err := s.probeAudioFile(ctx, ffprobe, candidate)
+				if err != nil {
+					setErr(err)
+					return
+				}
+				if input == nil {
+					continue
+				}
+				mu.Lock()
+				found = append(found, *input)
+				mu.Unlock()
+			}
+		}()
+	}
+
+	finish := func() ([]audioInput, error) {
+		close(jobs)
+		wg.Wait()
+		mu.Lock()
+		err := probeErr
+		mu.Unlock()
+		return found, err
+	}
+	for _, candidate := range candidates {
+		select {
+		case <-claimCtx.Done():
+			return finish()
+		case jobs <- candidate:
+		}
+	}
+	return finish()
+}
+
+func (s *AudioConvertService) probeAudioFile(ctx context.Context, ffprobe string, candidate audioCandidate) (*audioInput, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	output, err := s.command(ctx, ffprobe, audioFFprobeArgs(candidate.absolute)...).Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			// ffprobe 也用非零退出码报告不能识别为媒体的常规文件。
+			return nil, nil
+		}
+		return nil, userErrorCause("errors.audio.probeFailed", err)
+	}
+	hasAudio, err := probeHasAudio(output)
+	if err != nil {
+		return nil, userErrorCause("errors.audio.probeFailed", err)
+	}
+	if !hasAudio {
+		return nil, nil
+	}
+	return &audioInput{path: candidate.absolute, relativePath: candidate.relative}, nil
 }
 
 func absoluteAudioPath(path string) (string, error) {

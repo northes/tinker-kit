@@ -79,6 +79,30 @@ func audioFFprobeArgs(path string) []string {
 	return []string{"-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", "-i", path}
 }
 
+// audioSkippedExtensions 是明显不可能带音频流的扩展名，命中后不启动 ffprobe。
+// 不含 .ts：它同时是 MPEG-TS 视频容器，必须按内容探测。音频扩展名、其余视频容器、无扩展名和未知扩展名也不在这里。
+var audioSkippedExtensions = map[string]struct{}{
+	"jpg": {}, "jpeg": {}, "png": {}, "gif": {}, "webp": {}, "avif": {}, "heic": {}, "tiff": {}, "bmp": {}, "svg": {}, "ico": {}, "psd": {}, "raw": {},
+	"txt": {}, "md": {}, "log": {}, "csv": {}, "tsv": {}, "html": {}, "css": {}, "js": {}, "mjs": {}, "cjs": {}, "tsx": {}, "jsx": {}, "json": {}, "yaml": {}, "yml": {}, "toml": {}, "xml": {}, "srt": {},
+	"pdf": {}, "doc": {}, "docx": {}, "xls": {}, "xlsx": {}, "ppt": {}, "pptx": {}, "epub": {},
+	"zip": {}, "rar": {}, "7z": {}, "tar": {}, "gz": {}, "bz2": {}, "xz": {}, "zst": {},
+	"exe": {}, "dll": {}, "so": {}, "dylib": {}, "bin": {}, "iso": {}, "dmg": {}, "pkg": {}, "appimage": {}, "apk": {}, "deb": {}, "rpm": {}, "msi": {},
+	"ttf": {}, "otf": {}, "woff": {}, "woff2": {},
+	"db": {}, "sqlite": {}, "sqlite3": {}, "mdb": {},
+}
+
+// skipAudioProbeByExtension 报告该文件是否可以不经探测直接跳过。
+// 点开头且没有单独扩展名的隐藏文件仍按内容判断。
+func skipAudioProbeByExtension(path string) bool {
+	base := filepath.Base(path)
+	ext := filepath.Ext(base)
+	if ext == "" || ext == base {
+		return false
+	}
+	_, skip := audioSkippedExtensions[strings.ToLower(ext[1:])]
+	return skip
+}
+
 func probeHasAudio(output []byte) (bool, error) {
 	var parsed struct {
 		Streams []struct{ Index int } `json:"streams"`
