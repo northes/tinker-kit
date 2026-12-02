@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { jsonTableCellDisplayText } from './json-table-filter.ts';
 import {
+  JSON_TABLE_CELL_PADDING_INLINE_PX,
   JSON_TABLE_COLUMN_MAX_PX,
   JSON_TABLE_COLUMN_MIN_PX,
   JSON_TABLE_MEASURE_FONT_MONO_FALLBACK,
@@ -18,6 +19,7 @@ import {
 const measured = [];
 const font = '16px monospace';
 const headerChromeNoDot = jsonTableColumnHeaderChromeContentPx(false);
+const headerChromeWithDot = jsonTableColumnHeaderChromeContentPx(true);
 
 globalThis.document = {
   createElement() {
@@ -51,14 +53,15 @@ function collect(rows, columns, timeFormatForColumn = () => 'none') {
   });
 }
 
-test('手动列宽只保留 56px 下限，不设上限', () => {
-  assert.equal(JSON_TABLE_COLUMN_MIN_PX, 56);
-  assert.equal(clampJsonTableManualColumnWidth(10), 56);
-  assert.equal(clampJsonTableManualColumnWidth(56.4), 56);
+test('手动列宽只保留表头按钮与状态点放得下的下限，不设上限', () => {
+  const expectedMin = headerChromeWithDot + JSON_TABLE_CELL_PADDING_INLINE_PX * 2;
+  assert.equal(JSON_TABLE_COLUMN_MIN_PX, expectedMin);
+  assert.equal(clampJsonTableManualColumnWidth(10), expectedMin);
+  assert.equal(clampJsonTableManualColumnWidth(expectedMin + 0.4), expectedMin);
   assert.equal(clampJsonTableManualColumnWidth(800.6), 801);
   assert.equal(clampJsonTableManualColumnWidth(JSON_TABLE_COLUMN_MAX_PX + 400), 720);
-  assert.equal(clampJsonTableManualColumnWidth(Number.NaN), 56);
-  assert.equal(clampJsonTableManualColumnWidth(Number.POSITIVE_INFINITY), 56);
+  assert.equal(clampJsonTableManualColumnWidth(Number.NaN), expectedMin);
+  assert.equal(clampJsonTableManualColumnWidth(Number.POSITIVE_INFINITY), expectedMin);
 });
 
 test('短列取最宽文本，并加上左右内边距', () => {

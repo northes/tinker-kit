@@ -15,12 +15,6 @@ export const JSON_TABLE_CELL_PADDING_INLINE_PX = 8;
  */
 export const JSON_TABLE_COLUMN_CONTENT_MAX_PX =
   JSON_TABLE_COLUMN_MAX_PX - JSON_TABLE_CELL_PADDING_INLINE_PX * 2;
-/**
- * 手动拖动列宽下限。与端口列表 `MIN_COLUMN_WIDTH` 同为 56px。
- * 手动宽度不设上限；自动测量仍封顶 `JSON_TABLE_COLUMN_MAX_PX`。
- */
-export const JSON_TABLE_COLUMN_MIN_PX = 56;
-
 /** 把手动列宽夹到下限，不封顶。非有限数字回落到下限。 */
 export function clampJsonTableManualColumnWidth(width: number): number {
   if (!Number.isFinite(width)) return JSON_TABLE_COLUMN_MIN_PX;
@@ -157,6 +151,14 @@ function canvasContext(): CanvasRenderingContext2D | null {
     return null;
   }
 }
+
+/**
+ * 手动拖动列宽下限：表头两个操作按钮、状态点与左右内边距都放得下的最小宽度。
+ * 再窄时按钮会画进右侧 8px 的拖动手柄热区，两者互相抢点按。
+ * 手动宽度不设上限；自动测量仍封顶 `JSON_TABLE_COLUMN_MAX_PX`。
+ */
+export const JSON_TABLE_COLUMN_MIN_PX =
+  jsonTableColumnHeaderChromeContentPx(true) + JSON_TABLE_CELL_PADDING_INLINE_PX * 2;
 
 export function jsonTableColumnHeaderChromeContentPx(columnHasDot: boolean): number {
   let width =
