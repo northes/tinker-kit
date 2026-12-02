@@ -301,6 +301,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       Title: t('audioConvertTool.selectFolderTitle'),
       CanChooseFiles: false,
       CanChooseDirectories: true,
+      CanCreateDirectories: true,
     } as Parameters<typeof Dialogs.OpenFile>[0]);
     const path = Array.isArray(result) ? result[0] : result;
     return path || '';
