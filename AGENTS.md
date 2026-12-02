@@ -30,6 +30,7 @@
 - 桌面 GUI 自动化只允许通过 `agent-desktop` 观察和操作正在运行的应用，且不得作为测试或验收依据；规则见「桌面观察（agent-desktop）」。
 - 使用 shadcn/Base UI 组件时，优先直接使用组件提供的官方默认样式；局部视觉调整优先使用现有 Tailwind utility class。不得为单个控件新增局部 CSS 覆盖、专用选择器或单独样式文件，也不要通过局部 class 改写官方组件的默认外观，除非需求明确要求且无法用现有组件能力实现。
 - Base UI `Select` 的受控值用内部 key（格式名、数值、`source` 之类）时，根组件必须同时传 `items={[{ value, label }]}`，label 与 `SelectItem` 子节点使用同一套本地化文案；只给 `SelectItem` 文字不足以让触发器显示 label，会露出内部值。改完要实际选择并关闭下拉框确认。细则见 `.agents/skills/layout-guidance/forms-and-controls.md`。
+- 使用 Wails `Dialogs.OpenFile` 让用户**选择输出/导出/保存用的目录**时，除 `CanChooseDirectories: true` 外必须传 `CanCreateDirectories: true`，以便在系统文件面板内新建文件夹。仅挑选已有目录作为**输入源**（导入、扫描）时可不传。参考 `ImageTool`、`Base64Tool`、`QrCodeTool`；细则见 `.agents/skills/tool-development/SKILL.md#目录选择器`。
 
 ## 桌面观察（agent-desktop）
 

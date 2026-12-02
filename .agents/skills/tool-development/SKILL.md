@@ -57,6 +57,17 @@ user-invocable: false
 - 拖入与选择器都产出路径，因此不要再依赖 `dataTransfer.files` 或隐藏 file input。
 - 打开成功后必须弹 toast，并把后端返回的文件名带进文案（例如 `jsonTool.fileLoaded`）。
 
+### 目录选择器
+
+调用 `Dialogs.OpenFile` 选目录时按用途区分选项：
+
+| 用途 | `CanChooseDirectories` | `CanCreateDirectories` | 说明 |
+|------|--------------------------|--------------------------|------|
+| 输出/导出/保存目标目录 | `true` | **`true`（必选）** | 用户常在导出前新建子文件夹；缺此项时系统面板无法「新建文件夹」。 |
+| 输入源（导入、扫描已有文件夹） | `true` | 可选，默认不传 | 只浏览已有路径即可。 |
+
+实现时在 `chooseOutputDir`、`export`、`save` 等流程里把 `CanCreateDirectories: true` 与 `CanChooseFiles: false` 写进同一次 `OpenFile` 调用。已有示例：`frontend/src/components/ImageTool.tsx`、`Base64Tool.tsx`、`QrCodeTool.tsx`、`AudioConvertTool.tsx` 的导出目录选择。
+
 ## 空态提示与「打开」链接
 
 支持打开文件的工具，空态提示文案统一为「粘贴、打开或拖入文件」，其中「打开」必须是可点击的链接，点击调用同一个 `fileDrop.pick`，不要只写成纯文本。文案走 i18n（如 `jsonTool.placeholder` 用 `<open>…</open>` 标记链接），通过 react-i18next 的 `<Trans components={{ open: <button … /> }} />` 渲染。
