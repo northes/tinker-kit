@@ -165,8 +165,9 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   }, []);
 
   const scanSources = useCallback(
-    async (paths: string[]) => {
-      if (!paths.length) return;
+    async (targets: { path: string; kind: AudioConvertSourceKind }[]) => {
+      if (!targets.length) return;
+      const paths = targets.map((item) => item.path);
       setSources((current) =>
         current.map((item) =>
           paths.includes(item.path) ? { ...item, status: 'scanning', detail: undefined } : item,
@@ -174,9 +175,6 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       );
       try {
         const backend = await getAudioConvertBackend();
-        const targets = sourcesRef.current
-          .filter((item) => paths.includes(item.path))
-          .map((item) => ({ path: item.path, kind: item.kind }));
         const results = await scanAudioSources(backend, targets);
         const byPath = new Map(results.map((result) => [result.path, result]));
         setSources((current) =>
@@ -223,7 +221,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       }
       if (!added.length) return;
       setSources((current) => [...current, ...added]);
-      void scanSources(added.map((item) => item.path));
+      void scanSources(added.map((item) => ({ path: item.path, kind: item.kind })));
     },
     [scanSources],
   );
@@ -266,7 +264,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       }
       if (!added.length) return;
       setSources((current) => [...current, ...added]);
-      void scanSources(added.map((item) => item.path));
+      void scanSources(added.map((item) => ({ path: item.path, kind: item.kind })));
     } catch (error) {
       setFrontendError(formatBackendError(error));
     }
