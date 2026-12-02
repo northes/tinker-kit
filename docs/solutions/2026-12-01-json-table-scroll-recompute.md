@@ -34,3 +34,4 @@
 ## 变更记录
 
 - 2026-12-01：记下滚动重渲整表、筛选数组引用导致行模型缓存失效。
+- 2026-12-02：记录 JSON 预览中 `.json-table-scroll` 内层滚动容器与虚拟器外层 viewport 不一致的根因；主表和展开的嵌套表统一使用预览 viewport，并以真实 `tests/big-json.json` DOM 回归覆盖中段滚动。列宽拖动时通过 OverlayScrollbars host 状态类淡出横向手柄，结束或取消时恢复。
