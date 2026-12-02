@@ -2211,6 +2211,22 @@
       "jumpConnectFailed": "Failed to connect to jump host \"{{name}}\": {{detail}}",
       "connectFailed": "Failed to connect to the SSH host: {{detail}}"
     },
+    "audio": {
+      "toolsMissing": "ffmpeg or ffprobe was not found in PATH",
+      "inputReadFailed": "Could not read this path: {{detail}}",
+      "inputTypeInvalid": "Invalid path type",
+      "probeFailed": "Not recognized as audio: {{detail}}",
+      "formatUnsupported": "Unsupported export format \"{{format}}\"",
+      "bitrateInvalid": "Unsupported bitrate {{bitrate}} kbps",
+      "sampleRateInvalid": "Unsupported sample rate {{sampleRate}} Hz",
+      "channelsInvalid": "Unsupported channel count {{channels}}",
+      "outputDirInvalid": "Invalid export directory: {{detail}}",
+      "outputPrepareFailed": "Could not create export folder or file: {{detail}}",
+      "outputWriteFailed": "Failed to write export file: {{detail}}",
+      "outputNameExhausted": "Could not pick a unique export file name",
+      "convertFailed": "Conversion failed: {{detail}}",
+      "exportAlreadyRunning": "An export is already in progress"
+    },
     "json": {
       "resultExpired": "The pipeline result has expired. Run the pipeline again.",
       "resultUnavailable": "The pipeline result is unavailable. Run the pipeline again.",

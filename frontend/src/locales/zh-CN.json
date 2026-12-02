@@ -2211,6 +2211,22 @@
       "jumpConnectFailed": "连接跳板机「{{name}}」失败：{{detail}}",
       "connectFailed": "连接 SSH 主机失败：{{detail}}"
     },
+    "audio": {
+      "toolsMissing": "未找到 ffmpeg 或 ffprobe，请安装并确保在 PATH 中",
+      "inputReadFailed": "无法读取该路径：{{detail}}",
+      "inputTypeInvalid": "路径类型无效",
+      "probeFailed": "无法识别为音频：{{detail}}",
+      "formatUnsupported": "不支持的导出格式「{{format}}」",
+      "bitrateInvalid": "不支持的比特率 {{bitrate}} kbps",
+      "sampleRateInvalid": "不支持的采样率 {{sampleRate}} Hz",
+      "channelsInvalid": "不支持的声道数 {{channels}}",
+      "outputDirInvalid": "导出目录无效：{{detail}}",
+      "outputPrepareFailed": "无法创建导出目录或文件：{{detail}}",
+      "outputWriteFailed": "写入导出文件失败：{{detail}}",
+      "outputNameExhausted": "无法为导出文件生成唯一名称",
+      "convertFailed": "转换失败：{{detail}}",
+      "exportAlreadyRunning": "已有导出任务在进行中"
+    },
     "json": {
       "resultExpired": "流水线结果已过期，请重新执行",
       "resultUnavailable": "流水线结果不可用，请重新执行",

@@ -267,6 +267,22 @@ func TestCountAudiosProbesStreamsAndSkipsSymlinks(t *testing.T) {
 	}
 }
 
+func TestProbeInputKindClassifiesFilesAndFolders(t *testing.T) {
+	service := newTestAudioService(t)
+	root := t.TempDir()
+	file := writeAudioFixture(t, filepath.Join(root, "a.mp3"), "AUDIO")
+	folder := filepath.Join(root, "Album")
+	if err := os.Mkdir(folder, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if kind, err := service.ProbeInputKind(file); err != nil || kind != "file" {
+		t.Fatalf("file kind = %q err=%v", kind, err)
+	}
+	if kind, err := service.ProbeInputKind(folder); err != nil || kind != "folder" {
+		t.Fatalf("folder kind = %q err=%v", kind, err)
+	}
+}
+
 func TestCountAudiosRejectsTypeMismatchAndMissingTools(t *testing.T) {
 	service := newTestAudioService(t)
 	root := t.TempDir()

@@ -5,6 +5,7 @@ import {
   ConvertExport,
   CountAudiosInFolder,
   CountAudiosInPath,
+  ProbeInputKind,
   ProbeTools,
 } from '../../bindings/tinkerkit/audioconvertservice';
 import type { AudioExportResult } from '../../bindings/tinkerkit/models';
@@ -141,19 +142,12 @@ export async function scanAudioSource(
   kind: AudioConvertSourceKind,
 ): Promise<AudioConvertScanResult> {
   try {
-    let resolvedKind = kind;
+    const resolvedKind = (await ProbeInputKind(path)) as AudioConvertSourceKind;
     let count: number;
-    if (kind === 'folder') {
+    if (resolvedKind === 'folder') {
       count = await audioBackend.countInFolder(path);
     } else {
-      try {
-        count = await audioBackend.countInPath(path);
-      } catch (firstError) {
-        const message = firstError instanceof Error ? firstError.message : String(firstError);
-        if (!message.includes('inputTypeInvalid')) throw firstError;
-        count = await audioBackend.countInFolder(path);
-        resolvedKind = 'folder';
-      }
+      count = await audioBackend.countInPath(path);
     }
     const status: AudioConvertScanStatus = count === 0 ? 'empty' : 'ready';
     return { path, kind: resolvedKind, status, count };

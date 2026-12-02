@@ -75,17 +75,26 @@ func (s *AudioConvertService) ConvertExport(ctx context.Context, req AudioExport
 
 	// 所有输入在写出前确定，避免导出目录位于来源内时把本批刚转换的文件再读入。
 	plans := make([]audioExportPlan, len(req.Items))
-	for index, item := range req.Items {
+	for index := range req.Items {
 		if ctx.Err() != nil {
 			break
 		}
 		row := &result.Items[index]
-		if item.Type != "file" && item.Type != "folder" {
-			row.fail(".", userError("errors.audio.inputTypeInvalid"))
+		kind, err := s.ProbeInputKind(req.Items[index].Path)
+		if err != nil {
+			relative := filepath.Base(req.Items[index].Path)
+			var userErr *localizedError
+			if errors.As(err, &userErr) {
+				row.fail(relative, err)
+			} else {
+				row.fail(relative, userErrorCause("errors.audio.inputReadFailed", err))
+			}
 			continue
 		}
+		req.Items[index].Type = kind
+		item := req.Items[index]
 		plan := &plans[index]
-		err := s.visitAudios(ctx, paths.ffprobe, item, func(input audioInput) {
+		err = s.visitAudios(ctx, paths.ffprobe, item, func(input audioInput) {
 			plan.inputs = append(plan.inputs, input)
 		})
 		row.Total = len(plan.inputs)

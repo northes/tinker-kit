@@ -7,6 +7,33 @@ import (
 	"testing"
 )
 
+func TestConvertExportFolderWithWrongItemType(t *testing.T) {
+	service := newTestAudioService(t)
+	root := t.TempDir()
+	album := filepath.Join(root, "Album")
+	writeAudioFixture(t, filepath.Join(album, "a.mp3"), "AUDIO")
+	output := t.TempDir()
+
+	request := AudioExportRequest{
+		Items:       []AudioExportItem{{Type: "file", Path: album}},
+		OutputDir:   output,
+		Format:      "mp3",
+		BitrateKbps: 128,
+	}
+	result, err := service.ConvertExport(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := result.Items[0]
+	if row.Total != 1 || row.Processed != 1 || len(row.Failures) != 0 {
+		t.Fatalf("row = %+v", row)
+	}
+	exportDir := filepath.Join(output, "Album-mp3")
+	if row.OutputDir != exportDir {
+		t.Fatalf("output dir = %q want %q", row.OutputDir, exportDir)
+	}
+}
+
 func TestConvertExportFolderKeepsStructureAndRenames(t *testing.T) {
 	service := newTestAudioService(t)
 	root := t.TempDir()

@@ -39,6 +39,13 @@ export function CountAudiosInPath(path: string): $CancellablePromise<number> {
 }
 
 /**
+ * ProbeInputKind 返回路径对应的来源类型 file 或 folder。符号链接不跟随。
+ */
+export function ProbeInputKind(path: string): $CancellablePromise<string> {
+    return $Call.ByID(2464534064, path);
+}
+
+/**
  * ProbeTools 分别返回 PATH 中是否存在 ffmpeg 和 ffprobe。
  */
 export function ProbeTools(): $CancellablePromise<$models.AudioToolAvailability> {

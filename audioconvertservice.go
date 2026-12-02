@@ -131,6 +131,28 @@ func (s *AudioConvertService) CountAudiosInFolder(ctx context.Context, path stri
 	return s.countAudios(ctx, path, "folder")
 }
 
+// ProbeInputKind 返回路径对应的来源类型 file 或 folder。符号链接不跟随。
+func (s *AudioConvertService) ProbeInputKind(path string) (string, error) {
+	absolute, err := absoluteAudioPath(path)
+	if err != nil {
+		return "", userErrorCause("errors.audio.inputReadFailed", err)
+	}
+	info, err := os.Lstat(absolute)
+	if err != nil {
+		return "", userErrorCause("errors.audio.inputReadFailed", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", userError("errors.audio.inputTypeInvalid")
+	}
+	if info.IsDir() {
+		return "folder", nil
+	}
+	if info.Mode().IsRegular() {
+		return "file", nil
+	}
+	return "", userError("errors.audio.inputTypeInvalid")
+}
+
 func (s *AudioConvertService) countAudios(ctx context.Context, path, kind string) (int, error) {
 	paths := s.findTools()
 	if !paths.ready() {
@@ -185,7 +207,17 @@ func (s *AudioConvertService) visitAudios(ctx context.Context, ffprobe string, i
 	if info.Mode()&os.ModeSymlink != 0 {
 		return nil
 	}
-	if (item.Type == "folder" && !info.IsDir()) || (item.Type == "file" && info.IsDir()) {
+	kind := item.Type
+	if kind == "" {
+		if info.IsDir() {
+			kind = "folder"
+		} else if info.Mode().IsRegular() {
+			kind = "file"
+		}
+	} else if kind == "file" && info.IsDir() {
+		kind = "folder"
+	}
+	if (kind == "folder" && !info.IsDir()) || (kind == "file" && info.IsDir()) {
 		return userError("errors.audio.inputTypeInvalid")
 	}
 	candidates, walkErr := collectAudioCandidates(ctx, path, info)
