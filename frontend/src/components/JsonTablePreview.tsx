@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Columns } from '@phosphor-icons/react';
 import { createJsonTableExpansion, jsonTableExpandPathFrame } from '../lib/json-table-expansion';
 import {
@@ -8,6 +8,7 @@ import {
   type JsonTableSearchHit,
   type JsonTableSearchOptions,
 } from '../lib/json-table-search';
+import { applyDiscreteMouseWheel } from '../lib/json-table-mouse-wheel';
 import { createJsonTableLayerStore } from './json-table/json-table-layer-store';
 import {
   JsonTablePreviewContext,
@@ -144,6 +145,15 @@ export function JsonTablePreview({
   const [layerStore] = useState(createJsonTableLayerStore);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   const tableScrollers = useRef(new Map<string, (rowIndex: number) => void>());
+
+  useEffect(() => {
+    if (!viewport) return;
+    const onWheel = (event: WheelEvent) => {
+      applyDiscreteMouseWheel(viewport, event);
+    };
+    viewport.addEventListener('wheel', onWheel, { passive: false });
+    return () => viewport.removeEventListener('wheel', onWheel);
+  }, [viewport]);
 
   const [searchOptions, setSearchOptions] = useState<JsonTableSearchOptions>({
     search: '',
