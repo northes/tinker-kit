@@ -30,6 +30,8 @@ for (const name of [
   });
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+// 表格 DOM 测试只需要列宽估算的无 canvas 路径。
+dom.window.HTMLCanvasElement.prototype.getContext = () => null;
 // jsdom 未实现 PointerEvent，Base UI 的 Checkbox 会用 window.PointerEvent 派发带修饰键的 click。
 if (typeof dom.window.PointerEvent !== 'function') {
   dom.window.PointerEvent = class PointerEvent extends dom.window.MouseEvent {};
@@ -54,6 +56,16 @@ dom.window.matchMedia = () => ({
   matches: false,
   addEventListener() {},
   removeEventListener() {},
+});
+// jsdom 不计算布局，为 TanStack Virtual 提供测试中的实际行高。
+const rowHeight = 36;
+const viewportHeight = 400;
+Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', {
+  configurable: true,
+  get() {
+    if (this.matches('tr[data-index]')) return rowHeight;
+    return this.hasAttribute('data-overlayscrollbars-viewport') ? viewportHeight : 0;
+  },
 });
 dom.window.HTMLElement.prototype.getBoundingClientRect = () => ({
   width: 800,
@@ -109,6 +121,7 @@ function loadModule(file) {
   return module.exports;
 }
 
+const { JsonTablePreview } = loadModule(resolve(componentDir, '../JsonTablePreview.tsx'));
 const { JsonObjectArrayTable } = loadModule(resolve(componentDir, 'JsonObjectArrayTable.tsx'));
 const { JsonTablePreviewContext } = loadModule(resolve(componentDir, 'json-table-context.tsx'));
 const { createJsonTableLayerStore } = loadModule(
@@ -134,12 +147,15 @@ async function click(selector, parent = document) {
 }
 
 async function mountTable(layerStore, rows) {
+  const scrollHost = document.createElement('div');
+  scrollHost.setAttribute('data-overlayscrollbars', 'host');
   const viewport = document.createElement('div');
   Object.defineProperty(viewport, 'offsetWidth', { value: 800 });
-  Object.defineProperty(viewport, 'offsetHeight', { value: 400 });
-  document.body.append(viewport);
+  Object.defineProperty(viewport, 'offsetHeight', { value: viewportHeight });
+  scrollHost.append(viewport);
+  document.body.append(scrollHost);
   const host = document.createElement('div');
-  document.body.append(host);
+  viewport.append(host);
   const root = createRoot(host);
   const context = {
     expansion: createJsonTableExpansion(),
@@ -159,18 +175,18 @@ async function mountTable(layerStore, rows) {
           rows,
           tablePath: '',
           stickyHeader: false,
-          nested: true,
         }),
       ),
     );
   });
   return {
+    host,
+    scrollHost,
     async unmount() {
       await act(async () => {
         root.unmount();
       });
-      host.remove();
-      viewport.remove();
+      scrollHost.remove();
     },
   };
 }
@@ -187,6 +203,171 @@ function checkboxFor(dialog, value) {
 
 after(() => {
   dom.window.close();
+});
+
+test('顶层大表使用预览滚动区更新可视行，越过底部时保留末屏', async () => {
+  const rows = JSON.parse(readFileSync(new URL('../../../../tests/big-json.json', import.meta.url)));
+  const rowMeasurements = new WeakMap();
+  dom.window.ResizeObserver = class extends globalThis.ResizeObserver {
+    constructor(callback) {
+      super();
+      this.callback = callback;
+    }
+    observe(target) {
+      if (target.matches('tr[data-index]')) rowMeasurements.set(target, this.callback);
+    }
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      root.render(createElement(JsonTablePreview, { value: rows, t: (key) => key, active: true }));
+    });
+    // 等待 ScrollArea 的延迟初始化和 onViewport 更新。
+    await act(async () => new Promise((resolve) => requestFrame(resolve)));
+    const viewport = host.querySelector('.json-table-scroll-host [data-overlayscrollbars-viewport]');
+    assert.ok(viewport);
+    assert.ok(viewport.querySelector(':scope > [data-table-path=""]'));
+    assert.ok(visibleRowIndexes().includes(0));
+
+    let scrollHeight = rows.length * rowHeight;
+    Object.defineProperty(viewport, 'clientHeight', { value: viewportHeight });
+    Object.defineProperty(viewport, 'scrollHeight', { get: () => scrollHeight });
+    const scrollWrites = [];
+    viewport.scrollTo = (options) => scrollWrites.push(options.top);
+    const scrollTo = (top) => act(async () => {
+      viewport.scrollTop = top;
+      viewport.dispatchEvent(new Event('scroll'));
+    });
+    const middle = Math.floor(rows.length / 2);
+    await scrollTo(middle * rowHeight);
+    const visibleRows = visibleRowIndexes();
+    assert.ok(visibleRows.includes(middle));
+    assert.ok(visibleRows.includes(middle + 10));
+    assert.ok(visibleRows.length < rows.length);
+    assert.ok(!visibleRows.includes(0));
+
+    const bottom = () => scrollHeight - viewportHeight;
+    await scrollTo(bottom());
+    const lastScreen = visibleRowIndexes();
+    assert.ok(lastScreen.includes(rows.length - Math.floor(viewportHeight / rowHeight)));
+    assert.equal(lastScreen.at(-1), rows.length - 1);
+    const lastRow = viewport.querySelector('tbody tr:last-child[data-row-index]');
+    assert.ok(lastRow);
+    const aboveRow = [...viewport.querySelectorAll('tr[data-index]')].find((row) => {
+      const index = Number(row.dataset.index);
+      return (index + 1) * rowHeight <= viewport.scrollTop;
+    });
+    const measureAbove = rowMeasurements.get(aboveRow);
+    assert.ok(aboveRow && measureAbove);
+    // 布局完成前的 0 行高不能把已经滚出去的行当成变矮，否则滚动位置会退回更早的行。
+    await act(async () => {
+      measureAbove([{ target: aboveRow, borderBoxSize: [{ blockSize: 0 }] }]);
+    });
+    assert.deepEqual(scrollWrites, []);
+    assert.deepEqual(visibleRowIndexes(), lastScreen);
+
+    // WKWebView 的弹性滚动会在手势中短暂报告超过实际底部的 scrollTop。
+    await scrollTo(bottom() + viewportHeight);
+    assert.deepEqual(visibleRowIndexes(), lastScreen);
+
+    const measureLastRow = rowMeasurements.get(lastRow);
+    assert.ok(measureLastRow);
+    const heightIncrease = 8;
+    await act(async () => {
+      scrollHeight += heightIncrease;
+      measureLastRow([{ target: lastRow, borderBoxSize: [{ blockSize: rowHeight + heightIncrease }] }]);
+    });
+    // 末行属于视口下方的内容变化，不能被误当成视口上方的行高补偿。
+    assert.deepEqual(scrollWrites, []);
+    await scrollTo(bottom());
+    const firstVisible = Math.floor(bottom() / rowHeight);
+    const settledRows = visibleRowIndexes();
+    assert.ok(settledRows.includes(firstVisible));
+    assert.equal(settledRows.at(-1), rows.length - 1);
+    await scrollTo(bottom() + viewportHeight);
+    assert.deepEqual(visibleRowIndexes(), settledRows);
+    await scrollTo(bottom());
+    assert.deepEqual(visibleRowIndexes(), settledRows);
+    assert.deepEqual(scrollWrites, []);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    delete dom.window.ResizeObserver;
+  }
+});
+
+test('滚动容器内的内容也关闭滚动锚定', () => {
+  const css = readFileSync(new URL('../../styles/tools/json.css', import.meta.url), 'utf8');
+  assert.match(css, /\.json-table-scroll-host \[data-overlayscrollbars-viewport\] \*/);
+  assert.match(
+    css,
+    /\.json-table-scroll-host \[data-overlayscrollbars-viewport\],\s*\.json-table-scroll-host \[data-overlayscrollbars-viewport\] \* \{\s*overflow-anchor:\s*none;/
+  );
+});
+
+test('嵌套表格按自己在滚动内容里的起点计算可视行', async () => {
+  const nested = Array.from({ length: 30 }, (_, index) => ({ n: index }));
+  const rows = Array.from({ length: 80 }, (_, index) =>
+    index === 70 ? { id: index, items: nested } : { id: index },
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      root.render(createElement(JsonTablePreview, { value: rows, t: (key) => key, active: true }));
+    });
+    await act(async () => new Promise((resolve) => requestFrame(resolve)));
+    const viewport = host.querySelector('.json-table-scroll-host [data-overlayscrollbars-viewport]');
+    assert.ok(viewport);
+    Object.defineProperty(viewport, 'clientHeight', { value: viewportHeight });
+    Object.defineProperty(viewport, 'scrollHeight', { value: rows.length * rowHeight });
+    viewport.scrollTo = () => {};
+    await act(async () => {
+      viewport.scrollTop = rows.length * rowHeight - viewportHeight;
+      viewport.dispatchEvent(new Event('scroll'));
+    });
+    const parentRow = viewport.querySelector('[data-table-path=""] [data-row-index="70"]');
+    const expand = parentRow?.querySelector('button[aria-label="jsonTool.tablePreviewExpand"]');
+    assert.ok(expand);
+    await act(async () => {
+      expand.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const nestedRows = [
+      ...viewport.querySelectorAll('.json-table-child [data-row-index]'),
+    ].map((row) => Number(row.dataset.rowIndex));
+    assert.ok(nestedRows.includes(0));
+    assert.ok(Math.min(...nestedRows) < 5);
+    const spacer = viewport.querySelector('.json-table-child tr[aria-hidden] td');
+    if (spacer instanceof HTMLElement) {
+      assert.ok(Number.parseFloat(spacer.style.height) < nested.length * rowHeight);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test('列宽拖动取消指针按下的默认行为', async () => {
+  const view = await mountTable(createJsonTableLayerStore(), [{ name: 'a' }]);
+  try {
+    const handle = view.host.querySelector('thead [role="separator"]');
+    assert.ok(handle);
+    handle.setPointerCapture = () => {};
+    handle.hasPointerCapture = () => false;
+    const event = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+    await act(async () => handle.dispatchEvent(event));
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(view.scrollHost.classList.contains('json-table-column-resizing'), true);
+    await act(async () =>
+      handle.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 })),
+    );
+    assert.equal(view.scrollHost.classList.contains('json-table-column-resizing'), false);
+  } finally {
+    await view.unmount();
+  }
 });
 
 test('表头筛选立即应用多选，取消全部勾选后恢复行', async () => {
