@@ -172,7 +172,7 @@ const observeJsonTableOffset: typeof observeElementOffset<HTMLElement> = (instan
   const viewport = instance.scrollElement;
   if (!viewport) return;
   return observeElementOffset(instance, (offset, isScrolling) => {
-    // WKWebView 的弹性偏移不属于表格的滚动范围。
+    // 弹性偏移超过底部时不能交给虚拟列表。滚动中不限幅的话，库会自己把 scrollTop 写回合法范围，惯性会被打断。
     const maxOffset = viewport.scrollHeight - viewport.clientHeight;
     onOffset(Math.max(0, Math.min(offset, maxOffset)), isScrolling);
   });
@@ -1008,7 +1008,8 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader }: Props) {
           viewport={viewport}
           tablePath={tablePath}
           scrollMargin={tablePath === '' ? 0 : scrollMargin}
-          adjustScroll={tablePath === ''}
+          // 行高补偿会在触控板惯性还没结束时写 scrollTop，快速滚动会被弹回。
+          adjustScroll={false}
           registerTableScroller={registerTableScroller}
         />
       </TableBody>
