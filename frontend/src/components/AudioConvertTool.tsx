@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dialogs } from '@wailsio/runtime';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { FolderSimple, MusicNotes, SpinnerGap, WarningCircle, X } from '@phosphor-icons/react';
+import { Copy, FolderSimple, MusicNotes, SpinnerGap, WarningCircle, X } from '@phosphor-icons/react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { LuInbox } from 'react-icons/lu';
@@ -16,7 +16,9 @@ import {
   scanAudioSources,
   summarizeItemResult,
 } from '../lib/audioConvertBackend';
+import { hostOS } from '../app/window-appearance';
 import { useFileDrop } from './fileDrop';
+import { toast } from './ui/toast';
 import {
   ToolActionButton,
   ToolEmptyState,
@@ -61,6 +63,22 @@ export const AUDIO_CONVERT_BITRATES = [64, 96, 128, 160, 192, 256, 320] as const
 const DEFAULT_BITRATE = 192;
 const SAMPLE_RATES = [22050, 44100, 48000, 96000] as const;
 const SOURCE_VALUE = 'source';
+
+const FFMPEG_INSTALL_MAC = 'brew install ffmpeg';
+const FFMPEG_INSTALL_WINDOWS = 'winget install Gyan.FFmpeg';
+const FFMPEG_INSTALL_LINUX = 'sudo apt install ffmpeg';
+
+type FfmpegInstallRow = { command: string; labelKey?: 'ffmpegInstallWindows' | 'ffmpegInstallLinux' };
+
+function getFfmpegInstallRows(): FfmpegInstallRow[] {
+  if (hostOS === 'darwin') {
+    return [{ command: FFMPEG_INSTALL_MAC }];
+  }
+  return [
+    { command: FFMPEG_INSTALL_WINDOWS, labelKey: 'ffmpegInstallWindows' },
+    { command: FFMPEG_INSTALL_LINUX, labelKey: 'ffmpegInstallLinux' },
+  ];
+}
 
 type SourceResult = {
   succeeded: number;
@@ -115,6 +133,19 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
 
   const lossless = isLossless(format);
   const toolsAvailable = toolsReady === true;
+  const ffmpegInstallRows = useMemo(() => getFfmpegInstallRows(), []);
+
+  const copyInstallCommand = useCallback(
+    async (command: string) => {
+      try {
+        await navigator.clipboard.writeText(command);
+        toast.add({ title: t('toast.copied', { value: t('audioConvertTool.installCommand') }) });
+      } catch {
+        toast.add({ title: t('toast.copyFailed'), type: 'error' });
+      }
+    },
+    [t],
+  );
 
   useEffect(() => {
     let canceledRequest = false;
@@ -419,9 +450,48 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                 weight="regular"
                 aria-hidden
               />
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="m-0 text-foreground">{t('audioConvertTool.ffmpegMissing')}</p>
                 <p className="m-0">{t('audioConvertTool.ffmpegMissingHint')}</p>
+                <p className="mb-1 mt-2 text-[10px] text-muted-foreground">
+                  {t(
+                    hostOS === 'darwin'
+                      ? 'audioConvertTool.ffmpegInstallTitleMac'
+                      : 'audioConvertTool.ffmpegInstallTitle',
+                  )}
+                </p>
+                <ul className="m-0 list-none space-y-1.5 p-0">
+                  {ffmpegInstallRows.map((row) => (
+                    <li
+                      key={row.command}
+                      className={
+                        row.labelKey
+                          ? 'grid grid-cols-[3.25rem_minmax(0,1fr)_auto] items-center gap-2'
+                          : 'flex items-center gap-2'
+                      }
+                    >
+                      {row.labelKey ? (
+                        <span className="text-[10px] text-muted-foreground">
+                          {t(`audioConvertTool.${row.labelKey}`)}
+                        </span>
+                      ) : null}
+                      <code
+                        className="min-w-0 flex-1 select-text rounded border border-border/60 bg-background/80 px-2 py-1 font-mono text-[10px] leading-4 text-foreground"
+                      >
+                        {row.command}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => void copyInstallCommand(row.command)}
+                        aria-label={t('audioConvertTool.copyInstallCommand', { command: row.command })}
+                        title={t('audioConvertTool.copyInstallCommand', { command: row.command })}
+                        className="flex size-7 flex-none items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <Copy className="size-3.5" weight="regular" aria-hidden />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
             </div>
           ) : null}
