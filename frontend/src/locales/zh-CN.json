@@ -800,7 +800,7 @@
     "selectFilesTitle": "选择音频文件或文件夹",
     "clearList": "清空列表",
     "removeSource": "移除 {{name}}",
-    "openSourceFolder": "打开所在目录",
+    "openSourceFolder": "打开 {{name}} 所在目录",
     "openExportFolder": "打开导出文件夹",
     "folderOpenFailed": "打开文件夹失败",
     "emptyTitle": "还没有音频",

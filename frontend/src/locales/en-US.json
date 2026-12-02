@@ -800,7 +800,7 @@
     "selectFilesTitle": "Choose audio files or folders",
     "clearList": "Clear list",
     "removeSource": "Remove {{name}}",
-    "openSourceFolder": "Open containing folder",
+    "openSourceFolder": "Open containing folder for {{name}}",
     "openExportFolder": "Open export folder",
     "folderOpenFailed": "Could not open folder",
     "emptyTitle": "No audio yet",

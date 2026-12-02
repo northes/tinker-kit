@@ -253,8 +253,11 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       try {
         const backend = await getAudioConvertBackend();
         await backend.openFolder(path);
-      } catch {
-        toast.add({ title: t('audioConvertTool.folderOpenFailed'), type: 'error' });
+      } catch (error) {
+        toast.add({
+          title: formatBackendError(error) || t('audioConvertTool.folderOpenFailed'),
+          type: 'error',
+        });
       }
     },
     [t],
@@ -567,8 +570,12 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                         <button
                           type="button"
                           onClick={() => void openFolder(item.path)}
-                          aria-label={t('audioConvertTool.openSourceFolder')}
-                          title={t('audioConvertTool.openSourceFolder')}
+                          aria-label={t('audioConvertTool.openSourceFolder', {
+                            name: item.name,
+                          })}
+                          title={t('audioConvertTool.openSourceFolder', {
+                            name: item.name,
+                          })}
                           className="flex size-5 flex-none items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
                         >
                           <FolderOpen className="size-3" weight="regular" aria-hidden />
@@ -752,7 +759,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
             {canceled ? <span>{t('audioConvertTool.canceledHint')}</span> : null}
           </div>
           <div className="flex flex-none items-center gap-1.5">
-            {exportFolder ? (
+            {exportFolder && !exporting ? (
               <ToolActionButton
                 label={t('audioConvertTool.openExportFolder')}
                 icon={FolderOpen}
