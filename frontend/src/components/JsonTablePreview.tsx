@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { Columns } from '@phosphor-icons/react';
 import { createJsonTableExpansion, jsonTableExpandPathFrame } from '../lib/json-table-expansion';
 import {
@@ -82,9 +92,11 @@ function TableBody({ value, t }: { value: unknown; t: (key: string) => string })
 function JsonTableColumnMenu({
   value,
   t,
+  triggerRef,
 }: {
   value: unknown;
   t: (key: string, opts?: Record<string, unknown>) => string;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const { layerStore } = useJsonTablePreviewContext();
   const rows = isObjectArray(value) ? value : null;
@@ -98,6 +110,7 @@ function JsonTableColumnMenu({
       <DropdownMenuTrigger
         render={
           <Button
+            ref={triggerRef}
             type="button"
             variant="ghost"
             size="icon-sm"
@@ -135,17 +148,26 @@ export function JsonTablePreview({
   value,
   t,
   active,
+  columnMenuHost,
 }: {
   value: unknown;
   t: (key: string, opts?: Record<string, unknown>) => string;
   active: boolean;
+  // 主输入区把列菜单挂到标题行；不传则仍浮在表格层右上角。
+  columnMenuHost?: RefObject<HTMLElement | null>;
 }) {
   const [expansion] = useState(createJsonTableExpansion);
   const [layerStore] = useState(createJsonTableLayerStore);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   const tableScrollers = useRef(new Map<string, (rowIndex: number) => void>());
   const shellRef = useRef<HTMLDivElement>(null);
+  const columnsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const searchPanelRef = useRef<HTMLDivElement>(null);
+  // 插槽节点要等父级提交后才有，记下来再渲染一次才能 portal。
+  const [columnMenuHostNode, setColumnMenuHostNode] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    setColumnMenuHostNode(columnMenuHost?.current ?? null);
+  }, [columnMenuHost]);
   const pendingSearchFocus = useRef(false);
   // 关闭会卸掉输入框，blur 会把草稿写回。置位后丢掉非空回写。
   const closingSearchRef = useRef(false);
@@ -395,8 +417,8 @@ export function JsonTablePreview({
   useEffect(() => {
     if (searchOpen || !pendingSearchFocus.current) return;
     pendingSearchFocus.current = false;
-    // 查找按钮已移除：有列菜单就回落到它，否则停在表格 shell，避免焦点落到被遮住的编辑器。
-    const columnsTrigger = shellRef.current?.querySelector<HTMLElement>('.json-table-columns-trigger');
+    // 列按钮可能 portal 到标题行，不在 shell 里；用 trigger ref 覆盖两种挂载。没有列按钮就停在表格 shell。
+    const columnsTrigger = columnsTriggerRef.current;
     if (columnsTrigger) columnsTrigger.focus();
     else shellRef.current?.focus();
   }, [searchOpen]);
@@ -476,6 +498,11 @@ export function JsonTablePreview({
   }
 
   const showColumnMenu = isObjectArray(value);
+  const columnMenu = showColumnMenu ? (
+    <JsonTableColumnMenu value={value} t={t} triggerRef={columnsTriggerRef} />
+  ) : null;
+  // 列按钮在表格层内时要同时让开它和切换按钮；挂到标题行后浮层只避开切换按钮。
+  const columnMenuInOverlay = showColumnMenu && !columnMenuHostNode;
 
   return (
     <JsonTablePreviewContext.Provider value={ctxValue}>
@@ -492,17 +519,14 @@ export function JsonTablePreview({
         >
           <TableBody value={value} t={t} />
         </ScrollArea>
-        {showColumnMenu ? (
-          <div className="absolute top-2 right-11 z-30">
-            <JsonTableColumnMenu value={value} t={t} />
-          </div>
+        {columnMenuInOverlay ? (
+          <div className="absolute top-2 right-11 z-30">{columnMenu}</div>
         ) : null}
         {searchOpen ? (
           <div
             ref={searchPanelRef}
             className={`pointer-events-auto absolute top-2 z-30 w-[26rem] min-w-0 overflow-x-auto rounded-[var(--radius)] border border-border bg-popover text-popover-foreground shadow-md ${
-              // 有列菜单时让开它（right-11 + 28px + 8px）；无列菜单时只避开右侧切换按钮。
-              showColumnMenu
+              columnMenuInOverlay
                 ? 'right-20 max-w-[calc(100%-5.75rem)]'
                 : 'right-11 max-w-[calc(100%-3.5rem)]'
             }`}
@@ -511,6 +535,7 @@ export function JsonTablePreview({
           </div>
         ) : null}
       </div>
+      {showColumnMenu && columnMenuHostNode ? createPortal(columnMenu, columnMenuHostNode) : null}
     </JsonTablePreviewContext.Provider>
   );
 }

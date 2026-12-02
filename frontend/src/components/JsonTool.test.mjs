@@ -110,6 +110,7 @@ function tablePreviewElement(expression, active, status) {
     resultPreview: { value: { nested: { id: 1 } }, valid: status === 'ok' },
     inputInspection: { status },
     resultInspection: { status },
+    inputTableMenuSlot: { current: null },
     t: (key) => key,
   };
   const code = ts.transpileModule(`globalThis.element = (${expression});`, {
@@ -163,6 +164,8 @@ test('预览组件在 active 为 false 时不渲染', () => {
     React: { createElement },
     useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
     useEffect: () => {},
+    useLayoutEffect: () => {},
+    createPortal: (node) => node,
     useCallback: (cb) => cb,
     useMemo: (factory) => factory(),
     useRef: (init) => ({ current: init }),

@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Button } from './ui/button';
@@ -196,6 +197,7 @@ function JsonEditorPane({
   active = true,
   onToggleTable,
   tablePreview,
+  tableMenuSlot,
   tableHint,
   schemaMode = false,
   showInvisibleChars = false,
@@ -218,6 +220,8 @@ function JsonEditorPane({
   active?: boolean;
   onToggleTable?: () => void;
   tablePreview?: ReactNode;
+  // 列菜单挂到标题行按钮组里、表格切换按钮之前。
+  tableMenuSlot?: RefObject<HTMLElement | null>;
   tableHint?: string;
   schemaMode?: boolean;
   showInvisibleChars?: boolean;
@@ -321,6 +325,7 @@ function JsonEditorPane({
                 <TreeStructure weight="regular" />
               </Button>
             )}
+            {tableMenuSlot ? <span ref={tableMenuSlot} className="contents" /> : null}
             {onToggleTable && (
               <Button
                 type="button"
@@ -443,6 +448,7 @@ export default function JsonTool({
   const [pipelineRules, setPipelineRules] = useState<PipelineItem[]>([]);
   const [pipelineFocusId, setPipelineFocusId] = useState<string | null>(null);
   const [inputTableMode, setInputTableMode] = useState(false);
+  const inputTableMenuSlot = useRef<HTMLElement | null>(null);
   const [inputSchemaPreviewMode, setInputSchemaPreviewMode] = useState(false);
   const [resultTableMode, setResultTableMode] = useState(false);
   const [commentDialog, setCommentDialog] = useState<null | {
@@ -1344,12 +1350,14 @@ export default function JsonTool({
                           tableDisabled={!input.trim() || inputInspection.status !== 'ok'}
                           tableHint={t('jsonTool.tablePreviewInvalid')}
                           onToggleTable={toggleInputTable}
+                          tableMenuSlot={inputTableMenuSlot}
                           tablePreview={
                             inputTableMode ? (
                               <JsonTablePreview
                                 value={inputPreview.value}
                                 t={t}
                                 active={active && inputInspection.status === 'ok'}
+                                columnMenuHost={inputTableMenuSlot}
                               />
                             ) : null
                           }
