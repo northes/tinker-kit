@@ -115,6 +115,47 @@ function jsonTableColumnWidthStyle(
   } as CSSProperties;
 }
 
+type JsonTableColumnResizeDrag = {
+  columnId: string;
+  x: number;
+  width: number;
+  latestWidth: number;
+  startedAsManual: boolean;
+};
+
+function jsonTableColumnDomIndex(table: HTMLTableElement, columnId: string): number {
+  const headRow = table.tHead?.rows[0];
+  if (!headRow) return -1;
+  for (let i = 0; i < headRow.cells.length; i += 1) {
+    if (headRow.cells[i]!.dataset.columnId === columnId) return i;
+  }
+  return -1;
+}
+
+function applyJsonTableColumnWidthDom(
+  table: HTMLTableElement,
+  colIndex: number,
+  width: number,
+  manual: boolean,
+) {
+  if (colIndex < 0) return;
+  const style = jsonTableColumnWidthStyle(width, manual);
+  const widthPx = `${width}px`;
+  const contentMax =
+    manual && typeof style['--json-table-col-content-max'] === 'string'
+      ? style['--json-table-col-content-max']
+      : null;
+  for (const row of table.rows) {
+    const cell = row.cells[colIndex];
+    if (!cell) continue;
+    cell.style.width = widthPx;
+    cell.style.minWidth = widthPx;
+    cell.style.maxWidth = widthPx;
+    if (contentMax) cell.style.setProperty('--json-table-col-content-max', contentMax);
+    else cell.style.removeProperty('--json-table-col-content-max');
+  }
+}
+
 function filterStateToTanStack(state: JsonTableColumnFilterState): ColumnFiltersState {
   return Object.entries(state).map(([id, value]) => ({ id, value }));
 }
@@ -422,7 +463,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
   );
 
   const manualWidths = layerSnapshot.columnManualWidths ?? {};
-  const resizeDrag = useRef<{ columnId: string; x: number; width: number } | null>(null);
+  const resizeDrag = useRef<JsonTableColumnResizeDrag | null>(null);
 
   const setColumnManualWidth = useCallback(
     (columnId: string, width: number | null) => {
@@ -440,8 +481,65 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
     [layerStore, tablePath],
   );
 
+  const syncColumnWidthDom = useCallback(
+    (columnId: string, width: number, manual: boolean) => {
+      const table = tableElRef.current;
+      if (!table) return;
+      applyJsonTableColumnWidthDom(
+        table,
+        jsonTableColumnDomIndex(table, columnId),
+        width,
+        manual,
+      );
+    },
+    [],
+  );
+
+  const revertColumnWidthDom = useCallback(
+    (columnId: string) => {
+      const manual = manualWidths[columnId] != null;
+      const stored = manualWidths[columnId];
+      const width =
+        stored != null
+          ? clampJsonTableManualColumnWidth(stored)
+          : (columnWidths[columnId] ?? JSON_TABLE_COLUMN_MIN_PX);
+      syncColumnWidthDom(columnId, width, manual);
+    },
+    [columnWidths, manualWidths, syncColumnWidthDom],
+  );
+
+  const finishColumnResize = useCallback(
+    (columnId: string) => {
+      const drag = resizeDrag.current;
+      if (!drag || drag.columnId !== columnId) return;
+      const finalWidth = drag.latestWidth;
+      resizeDrag.current = null;
+      if (!drag.startedAsManual && finalWidth === drag.width) {
+        revertColumnWidthDom(columnId);
+        return;
+      }
+      setColumnManualWidth(columnId, finalWidth);
+    },
+    [revertColumnWidthDom, setColumnManualWidth],
+  );
+
+  const resolveColumnWidth = useCallback(
+    (columnId: string): number => {
+      const drag = resizeDrag.current;
+      if (drag?.columnId === columnId) return drag.latestWidth;
+      const manual = manualWidths[columnId];
+      if (manual != null) return clampJsonTableManualColumnWidth(manual);
+      return columnWidths[columnId] ?? JSON_TABLE_COLUMN_MIN_PX;
+    },
+    [columnWidths, manualWidths],
+  );
+
   const columnWidthStyle = useCallback(
     (columnId: string): CSSProperties | undefined => {
+      const drag = resizeDrag.current;
+      if (drag?.columnId === columnId) {
+        return jsonTableColumnWidthStyle(drag.latestWidth, true);
+      }
       const manual = manualWidths[columnId];
       const width =
         manual != null ? clampJsonTableManualColumnWidth(manual) : columnWidths[columnId];
@@ -743,13 +841,11 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
               const sortDirection = column.getIsSorted();
               const headerLabel = flexRender(column.columnDef.header, header.getContext()) as string;
               const manual = manualWidths[column.id];
-              const effectiveWidth =
-                manual != null
-                  ? clampJsonTableManualColumnWidth(manual)
-                  : (columnWidths[column.id] ?? JSON_TABLE_COLUMN_MIN_PX);
+              const effectiveWidth = resolveColumnWidth(column.id);
               return (
                 <TableHead
                   key={header.id}
+                  data-column-id={column.id === '__rowIndex' ? undefined : column.id}
                   className={
                     column.id !== '__rowIndex' && numericKeys.has(column.id)
                       ? 'relative is-numeric'
@@ -785,25 +881,42 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
                             columnId: column.id,
                             x: event.clientX,
                             width: effectiveWidth,
+                            latestWidth: effectiveWidth,
+                            startedAsManual: manual != null,
                           };
                         }}
                         onPointerMove={(event) => {
                           const start = resizeDrag.current;
                           if (!start || start.columnId !== column.id) return;
-                          setColumnManualWidth(
-                            column.id,
+                          const nextWidth = clampJsonTableManualColumnWidth(
                             start.width + event.clientX - start.x,
                           );
+                          if (nextWidth === start.latestWidth) return;
+                          start.latestWidth = nextWidth;
+                          const table = tableElRef.current;
+                          if (table) {
+                            const colIndex = group.headers.findIndex(
+                              (item) => item.column.id === column.id,
+                            );
+                            applyJsonTableColumnWidthDom(table, colIndex, nextWidth, true);
+                          }
+                          event.currentTarget.setAttribute('aria-valuenow', String(nextWidth));
                         }}
                         onPointerUp={(event) => {
                           if (resizeDrag.current?.columnId !== column.id) return;
-                          resizeDrag.current = null;
+                          finishColumnResize(column.id);
                           if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                             event.currentTarget.releasePointerCapture(event.pointerId);
                           }
                         }}
                         onPointerCancel={() => {
-                          if (resizeDrag.current?.columnId === column.id) resizeDrag.current = null;
+                          if (resizeDrag.current?.columnId !== column.id) return;
+                          resizeDrag.current = null;
+                          revertColumnWidthDom(column.id);
+                        }}
+                        onLostPointerCapture={() => {
+                          if (resizeDrag.current?.columnId !== column.id) return;
+                          finishColumnResize(column.id);
                         }}
                         onDoubleClick={(event) => {
                           event.preventDefault();
