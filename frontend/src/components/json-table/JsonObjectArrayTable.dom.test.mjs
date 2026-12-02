@@ -6,6 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import ts from 'typescript';
+import {
+  applyDiscreteMouseWheel,
+  isTrackpadWheel,
+} from '../../lib/json-table-mouse-wheel.ts';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost' });
 for (const name of [
@@ -64,6 +68,13 @@ Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', {
   configurable: true,
   get() {
     if (this.matches('tr[data-index]')) return rowHeight;
+    return this.hasAttribute('data-overlayscrollbars-viewport') ? viewportHeight : 0;
+  },
+});
+// 3.19 起视口高度为 0 时不渲染任何行，而视口高度读的是 clientHeight。
+Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', {
+  configurable: true,
+  get() {
     return this.hasAttribute('data-overlayscrollbars-viewport') ? viewportHeight : 0;
   },
 });
@@ -152,6 +163,7 @@ async function mountTable(layerStore, rows) {
   const viewport = document.createElement('div');
   Object.defineProperty(viewport, 'offsetWidth', { value: 800 });
   Object.defineProperty(viewport, 'offsetHeight', { value: viewportHeight });
+  Object.defineProperty(viewport, 'clientHeight', { value: viewportHeight });
   scrollHost.append(viewport);
   document.body.append(scrollHost);
   const host = document.createElement('div');
@@ -279,7 +291,7 @@ test('顶层大表使用预览滚动区更新可视行，越过底部时保留�
       scrollHeight += heightIncrease;
       measureLastRow([{ target: lastRow, borderBoxSize: [{ blockSize: rowHeight + heightIncrease }] }]);
     });
-    // 末行属于视口下方的内容变化，不能被误当成视口上方的行高补偿。
+    // 行高变化不再回写滚动位置；越过底部的偏移也被限幅，不会触发库自己的 scrollTop 写入。
     assert.deepEqual(scrollWrites, []);
     await scrollTo(bottom());
     const firstVisible = Math.floor(bottom() / rowHeight);
@@ -454,4 +466,54 @@ test('排序按钮依次切换升序、降序和无排序，并且只排一列',
   } finally {
     await view.unmount();
   }
+});
+
+test('离散鼠标滚轮立刻滚动，触控板不拦截', () => {
+  const viewport = document.createElement('div');
+  viewport.setAttribute('data-overlayscrollbars-viewport', '');
+  let scrollTop = 0;
+  let scrollLeft = 0;
+  Object.defineProperty(viewport, 'scrollTop', {
+    configurable: true,
+    get: () => scrollTop,
+    set: (value) => {
+      scrollTop = value;
+    },
+  });
+  Object.defineProperty(viewport, 'scrollLeft', {
+    configurable: true,
+    get: () => scrollLeft,
+    set: (value) => {
+      scrollLeft = value;
+    },
+  });
+  const mouse = new dom.window.WheelEvent('wheel', {
+    deltaY: 120,
+    deltaMode: 0,
+    cancelable: true,
+  });
+  Object.defineProperty(mouse, 'wheelDeltaY', { value: -120 });
+  assert.equal(isTrackpadWheel(mouse), false);
+  assert.equal(applyDiscreteMouseWheel(viewport, mouse), true);
+  assert.equal(mouse.defaultPrevented, true);
+  assert.equal(scrollTop, 120);
+
+  const line = new dom.window.WheelEvent('wheel', {
+    deltaY: 3,
+    deltaMode: 1,
+    cancelable: true,
+  });
+  assert.equal(applyDiscreteMouseWheel(viewport, line), true);
+  assert.equal(scrollTop, 168);
+
+  const trackpad = new dom.window.WheelEvent('wheel', {
+    deltaY: 4.5,
+    deltaMode: 0,
+    cancelable: true,
+  });
+  Object.defineProperty(trackpad, 'wheelDeltaY', { value: -13.5 });
+  assert.equal(isTrackpadWheel(trackpad), true);
+  assert.equal(applyDiscreteMouseWheel(viewport, trackpad), false);
+  assert.equal(trackpad.defaultPrevented, false);
+  assert.equal(scrollTop, 168);
 });
