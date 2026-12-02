@@ -60,25 +60,25 @@
   pointer-events: auto;
   opacity: 1;
 }
-.json-table-preview,
 .json-table-scroll {
   height: 100%;
   min-height: 0;
   min-width: 0;
-  /* pipeline 大表和标量预览仍是原生滚动。ScrollArea 宿主上这条会被 OverlayScrollbars 的 overflow:hidden !important 盖掉。 */
+  /* 分页的流水线结果独立于 JsonTablePreview，使用原生滚动。 */
   overflow: auto;
 }
+/* overflow-anchor 不继承。只写在 viewport 上时，锚点仍是内部的行，松手时仍会把 scrollTop 拉回。 */
+.json-table-scroll-host [data-overlayscrollbars-viewport] {
+  overscroll-behavior-y: none;
+}
+.json-table-scroll-host [data-overlayscrollbars-viewport],
+.json-table-scroll-host [data-overlayscrollbars-viewport] * {
+  overflow-anchor: none;
+}
 .json-table-layer > .json-table-shell,
-.json-table-layer > .json-table-preview,
 .json-table-layer > .json-table-scroll {
   padding-inline: 8px;
   padding-block: 8px 10px;
-}
-/* 嵌套子表跟外层一起滚，不单独滚动，也不加边缘渐变。 */
-.json-table-child .json-table-scroll {
-  height: auto;
-  overflow: visible;
-  padding: 0;
 }
 .json-table-key-value,
 .json-table-data {
@@ -135,7 +135,7 @@
 .json-table-key-value tbody [data-slot='table-row']:hover {
   background-color: transparent;
 }
-.json-table-data tbody tr:hover > :is(td, th),
+.json-table-data tbody tr:not([aria-hidden]):hover > :is(td, th),
 .json-table-key-value tbody tr:hover > :is(td, th) {
   background: color-mix(in oklch, var(--muted) 50%, transparent);
 }
@@ -292,9 +292,9 @@
   min-height: 28px;
   padding-inline: 8px;
 }
-.json-table-shell .json-table-scroll-host {
-  height: 100%;
-  min-height: 0;
+.json-table-column-resizing .os-scrollbar-horizontal .os-scrollbar-handle {
+  opacity: 0;
+  transition: none;
 }
 .json-table-null {
   color: var(--muted-foreground);
