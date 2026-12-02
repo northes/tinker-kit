@@ -239,37 +239,6 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     onError: (error) => setFrontendError(formatBackendError(error)),
   });
 
-  const pickFolder = useCallback(async () => {
-    try {
-      const result = await Dialogs.OpenFile({
-        Title: t('audioConvertTool.openFolderTitle'),
-        CanChooseFiles: false,
-        CanChooseDirectories: true,
-        AllowsMultipleSelection: true,
-      } as Parameters<typeof Dialogs.OpenFile>[0]);
-      const paths = (Array.isArray(result) ? result : result ? [result] : []).filter(Boolean);
-      if (!paths.length) return;
-      const seen = new Set(sourcesRef.current.map((item) => item.path));
-      const added: SourceItem[] = [];
-      for (const path of paths) {
-        if (seen.has(path)) continue;
-        seen.add(path);
-        added.push({
-          path,
-          name: baseName(path),
-          kind: 'folder',
-          status: 'scanning',
-          count: 0,
-        });
-      }
-      if (!added.length) return;
-      setSources((current) => [...current, ...added]);
-      void scanSources(added.map((item) => ({ path: item.path, kind: item.kind })));
-    } catch (error) {
-      setFrontendError(formatBackendError(error));
-    }
-  }, [scanSources, t]);
-
   const removeSource = useCallback((path: string) => {
     setSources((current) => current.filter((item) => item.path !== path));
     setExpanded((current) => current.filter((item) => item !== path));
@@ -309,6 +278,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
 
   const startExport = useCallback(async () => {
     if (!sources.length || exporting || !toolsAvailable) return;
+    if (sources.some((item) => item.status === 'scanning')) return;
     const outputDir = await chooseOutputDir();
     if (!outputDir) return;
     setFrontendError('');
@@ -441,13 +411,6 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
               variant="secondary"
               disabled={exporting}
               onPress={() => void fileDrop.pick()}
-            />
-            <ToolActionButton
-              label={t('audioConvertTool.openFolder')}
-              icon={FolderSimple}
-              variant="secondary"
-              disabled={exporting}
-              onPress={() => void pickFolder()}
             />
             <ToolActionButton
               label={t('audioConvertTool.clearList')}
@@ -761,7 +724,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
             <ToolActionButton
               label={t('audioConvertTool.export')}
               variant="primary"
-              disabled={!sources.length || exporting || !toolsAvailable}
+              disabled={!sources.length || exporting || !toolsAvailable || stats.scanning}
               onPress={() => void startExport()}
             />
             {exporting ? (
