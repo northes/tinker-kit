@@ -13,7 +13,7 @@ import {
   type VisibilityState,
 } from '@tanstack/react-table';
 import { CaretDown, CaretUp, CaretUpDown, Funnel } from '@phosphor-icons/react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { measureElement, observeElementOffset, useVirtualizer } from '@tanstack/react-virtual';
 import {
   Fragment,
   memo,
@@ -88,8 +88,6 @@ type Props = {
   rows: Record<string, unknown>[];
   tablePath: string;
   stickyHeader: boolean;
-  /** 嵌套表复用外层 viewport，不做内部 ScrollArea */
-  nested?: boolean;
 };
 
 const JSON_TABLE_COLUMN_RESIZE_STEP_PX = 16;
@@ -170,32 +168,60 @@ function tanStackToFilterState(filters: ColumnFiltersState): JsonTableColumnFilt
 
 const JSON_TABLE_ROW_ESTIMATE = 36;
 
+const observeJsonTableOffset: typeof observeElementOffset<HTMLElement> = (instance, onOffset) => {
+  const viewport = instance.scrollElement;
+  if (!viewport) return;
+  return observeElementOffset(instance, (offset, isScrolling) => {
+    // WKWebView 的弹性偏移不属于表格的滚动范围。
+    const maxOffset = viewport.scrollHeight - viewport.clientHeight;
+    onOffset(Math.max(0, Math.min(offset, maxOffset)), isScrolling);
+  });
+};
+
+const measureJsonTableRow: typeof measureElement<HTMLElement> = (element, entry, instance) => {
+  const measured = measureElement(element, entry, instance);
+  // 表格行在布局完成前可能报告 0 高。把它当成行高会让滚动位置按估算高度往回退。
+  if (measured > 0) return measured;
+  const index = instance.indexFromElement(element);
+  if (index < 0) return JSON_TABLE_ROW_ESTIMATE;
+  return instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? JSON_TABLE_ROW_ESTIMATE;
+};
+
 /** 滚动只更新这里。虚拟列表的 setState 不能让表头菜单和 useReactTable 跟着重渲。 */
 const JsonTableVirtualRows = memo(function JsonTableVirtualRows({
   rows,
   colSpan,
   viewport,
   tablePath,
+  scrollMargin,
+  adjustScroll,
   registerTableScroller,
 }: {
   rows: Row<Record<string, unknown>>[];
   colSpan: number;
   viewport: HTMLElement | null;
   tablePath: string;
+  scrollMargin: number;
+  adjustScroll: boolean;
   registerTableScroller: (tablePath: string, scrollToRow: (rowIndex: number) => void) => () => void;
 }) {
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => viewport,
+    observeElementOffset: observeJsonTableOffset,
+    measureElement: measureJsonTableRow,
     estimateSize: () => JSON_TABLE_ROW_ESTIMATE,
     overscan: 8,
+    scrollMargin,
     getItemKey: (index) => rows[index]?.id ?? index,
+    ...(adjustScroll ? {} : { shouldAdjustScrollPositionOnItemSizeChange: () => false }),
   });
   const virtualRows = virtualizer.getVirtualItems();
-  const paddingTop = virtualRows.length > 0 ? virtualRows[0]!.start : 0;
+  const scrollOrigin = virtualizer.options.scrollMargin;
+  const paddingTop = virtualRows.length > 0 ? Math.max(0, virtualRows[0]!.start - scrollOrigin) : 0;
   const paddingBottom =
     virtualRows.length > 0
-      ? virtualizer.getTotalSize() - virtualRows[virtualRows.length - 1]!.end
+      ? Math.max(0, virtualizer.getTotalSize() - (virtualRows[virtualRows.length - 1]!.end - scrollOrigin))
       : 0;
 
   useEffect(
@@ -211,9 +237,9 @@ const JsonTableVirtualRows = memo(function JsonTableVirtualRows({
   return (
     <>
       {paddingTop > 0 ? (
-        <TableRow aria-hidden className="border-0 hover:bg-transparent">
-          <TableCell colSpan={colSpan} className="border-0 p-0" style={{ height: paddingTop }} />
-        </TableRow>
+        <tr aria-hidden>
+          <td colSpan={colSpan} style={{ height: paddingTop, padding: 0 }} />
+        </tr>
       ) : null}
       {virtualRows.map((virtualRow) => {
         const row = rows[virtualRow.index]!;
@@ -245,9 +271,9 @@ const JsonTableVirtualRows = memo(function JsonTableVirtualRows({
         );
       })}
       {paddingBottom > 0 ? (
-        <TableRow aria-hidden className="border-0 hover:bg-transparent">
-          <TableCell colSpan={colSpan} className="border-0 p-0" style={{ height: paddingBottom }} />
-        </TableRow>
+        <tr aria-hidden>
+          <td colSpan={colSpan} style={{ height: paddingBottom, padding: 0 }} />
+        </tr>
       ) : null}
     </>
   );
@@ -359,7 +385,7 @@ function JsonTableFilterValues({
   );
 }
 
-export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = false }: Props) {
+export function JsonObjectArrayTable({ rows, tablePath, stickyHeader }: Props) {
   const { layerStore, viewport, registerTableScroller, t } = useJsonTablePreviewContext();
 
   const subscribeLayer = useCallback(
@@ -381,6 +407,24 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
   );
 
   const tableElRef = useRef<HTMLTableElement | null>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  useLayoutEffect(() => {
+    // 嵌套表和外层表共用滚动容器。不补自己的起点时，它会把外层 scrollTop 当成自己的行号。
+    if (tablePath === '' || !viewport) return;
+    const table = tableElRef.current;
+    if (!table) return;
+    const theadHeight = table.tHead?.offsetHeight ?? 0;
+    const next = Math.max(
+      0,
+      Math.round(
+        table.getBoundingClientRect().top -
+          viewport.getBoundingClientRect().top +
+          viewport.scrollTop +
+          theadHeight,
+      ),
+    );
+    setScrollMargin((current) => (current === next ? current : next));
+  });
   const [tableMeasureFont, setTableMeasureFont] = useState(() =>
     typeof document !== 'undefined' ? resolveJsonTableMeasureFont() : '16px monospace',
   );
@@ -464,6 +508,15 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
 
   const manualWidths = layerSnapshot.columnManualWidths ?? {};
   const resizeDrag = useRef<JsonTableColumnResizeDrag | null>(null);
+  const setResizeScrollbarsHidden = useCallback(
+    (hidden: boolean) => {
+      viewport
+        ?.closest<HTMLElement>('[data-overlayscrollbars~="host"]')
+        ?.classList.toggle('json-table-column-resizing', hidden);
+    },
+    [viewport],
+  );
+  useEffect(() => () => setResizeScrollbarsHidden(false), [setResizeScrollbarsHidden]);
 
   const setColumnManualWidth = useCallback(
     (columnId: string, width: number | null) => {
@@ -514,13 +567,14 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
       if (!drag || drag.columnId !== columnId) return;
       const finalWidth = drag.latestWidth;
       resizeDrag.current = null;
+      setResizeScrollbarsHidden(false);
       if (!drag.startedAsManual && finalWidth === drag.width) {
         revertColumnWidthDom(columnId);
         return;
       }
       setColumnManualWidth(columnId, finalWidth);
     },
-    [revertColumnWidthDom, setColumnManualWidth],
+    [revertColumnWidthDom, setColumnManualWidth, setResizeScrollbarsHidden],
   );
 
   const resolveColumnWidth = useCallback(
@@ -833,7 +887,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
 
   const tableView = (
     <Table containerClassName="overflow-x-visible" className="json-table-data">
-      <TableHeader className={stickyHeader && !nested ? 'sticky top-0 z-10 bg-card' : 'bg-card'}>
+      <TableHeader className={stickyHeader ? 'sticky top-0 z-10 bg-card' : 'bg-card'}>
         {table.getHeaderGroups().map((group) => (
           <TableRow key={group.id}>
             {group.headers.map((header) => {
@@ -875,8 +929,11 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
                         className="json-table-col-resize"
                         onPointerDown={(event) => {
                           if (event.button !== 0) return;
+                          // 手柄捕获指针，但仍需阻止 WebKit 开始原生文本选区。
+                          event.preventDefault();
                           event.stopPropagation();
                           event.currentTarget.setPointerCapture(event.pointerId);
+                          setResizeScrollbarsHidden(true);
                           resizeDrag.current = {
                             columnId: column.id,
                             x: event.clientX,
@@ -912,6 +969,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
                         onPointerCancel={() => {
                           if (resizeDrag.current?.columnId !== column.id) return;
                           resizeDrag.current = null;
+                          setResizeScrollbarsHidden(false);
                           revertColumnWidthDom(column.id);
                         }}
                         onLostPointerCapture={() => {
@@ -922,6 +980,7 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
                           event.preventDefault();
                           event.stopPropagation();
                           resizeDrag.current = null;
+                          setResizeScrollbarsHidden(false);
                           setColumnManualWidth(column.id, null);
                         }}
                         onKeyDown={(event) => {
@@ -945,30 +1004,20 @@ export function JsonObjectArrayTable({ rows, tablePath, stickyHeader, nested = f
       <TableBody>
         <JsonTableVirtualRows
           rows={modelRows}
-          colSpan={columns.length}
+          colSpan={table.getVisibleLeafColumns().length}
           viewport={viewport}
           tablePath={tablePath}
+          scrollMargin={tablePath === '' ? 0 : scrollMargin}
+          adjustScroll={tablePath === ''}
           registerTableScroller={registerTableScroller}
         />
       </TableBody>
     </Table>
   );
 
-  const wrap = (
+  return (
     <div ref={bindTableMeasureRef} className="json-table-array-wrap" data-table-path={tablePath}>
       {tableView}
     </div>
-  );
-  if (nested) return <div className="json-table-scroll">{wrap}</div>;
-  if (viewport) return <div className="json-table-scroll min-h-0">{wrap}</div>;
-  if (!stickyHeader) return <div className="json-table-scroll">{wrap}</div>;
-  return (
-    <ScrollArea
-      className="json-table-scroll min-h-0 flex-1"
-      edgeOverlay
-      edgeOverlayTopClass="top-10"
-    >
-      {wrap}
-    </ScrollArea>
   );
 }
