@@ -209,7 +209,9 @@ function ToolbarSelect({
             {display}
           </SelectValue>
         </SelectTrigger>
-        <SelectContent>
+        {/* 窄触发器 + 句子级选项文案（如英文 Follow source）会超出触发器宽度，
+            下拉按内容自适应，下限仍由组件默认的 min-w-36 兜住。 */}
+        <SelectContent className="w-auto">
           <SelectGroup>
             {items.map((item) => (
               <SelectItem key={item.value} value={item.value}>

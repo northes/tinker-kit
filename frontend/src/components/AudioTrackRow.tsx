@@ -185,7 +185,9 @@ function TrackFieldSelect({
             {control.display}
           </SelectValue>
         </SelectTrigger>
-        <SelectContent>
+        {/* 「跟随全局（…）」是句子级文案，比 116px 的触发器宽；
+            固定成触发器宽度会被裁掉，这里按内容自适应，下限仍由组件默认的 min-w-36 兜住。 */}
+        <SelectContent className="w-auto">
           <SelectGroup>
             {control.items.map((item) => (
               <SelectItem key={item.value} value={item.value}>
