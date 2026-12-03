@@ -24,7 +24,12 @@ import {
 } from '../lib/audioConvertBackend';
 import { hostOS } from '../app/window-appearance';
 import { AudioExportDialog } from './AudioExportDialog';
-import { AudioTrackRow } from './AudioTrackRow';
+import {
+  AUDIO_VOLUME_DEFAULT,
+  AudioTrackRow,
+  AudioVolumeField,
+  type TrackVolumeControl,
+} from './AudioTrackRow';
 import { useFileDrop } from './fileDrop';
 import { toast } from './ui/toast';
 import {
@@ -98,6 +103,7 @@ type TrackOverride = {
   bitrate?: number;
   sampleRate?: string;
   channels?: string;
+  volume?: number;
 };
 
 type TrackItem = AudioConvertTrack & {
@@ -110,6 +116,7 @@ type EffectiveTrackSettings = {
   bitrate: number;
   sampleRate: string;
   channels: string;
+  volume: number;
 };
 
 function baseName(path: string) {
@@ -131,6 +138,7 @@ function resolveTrackSettings(
     bitrate: override.bitrate ?? globals.bitrate,
     sampleRate: override.sampleRate ?? globals.sampleRate,
     channels: override.channels ?? globals.channels,
+    volume: override.volume ?? globals.volume,
   };
 }
 
@@ -203,6 +211,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   const [bitrate, setBitrate] = useState<number>(DEFAULT_BITRATE);
   const [sampleRate, setSampleRate] = useState<string>(SOURCE_VALUE);
   const [channels, setChannels] = useState<string>(SOURCE_VALUE);
+  const [volume, setVolume] = useState<number>(AUDIO_VOLUME_DEFAULT);
   const [toolsReady, setToolsReady] = useState<boolean | null>(null);
   const [frontendError, setFrontendError] = useState('');
   const [importing, setImporting] = useState(false);
@@ -410,7 +419,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     setTracks((current) =>
       current.map((track) => ({ ...track, result: undefined, progress: undefined })),
     );
-    const globals: EffectiveTrackSettings = { format, bitrate, sampleRate, channels };
+    const globals: EffectiveTrackSettings = { format, bitrate, sampleRate, channels, volume };
     const items: AudioConvertExportItem[] = tracks.map((track) => {
       const resolved = resolveTrackSettings(track, overrides[track.path] ?? {}, globals);
       return {
@@ -420,6 +429,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
         bitrateKbps: isLossless(resolved.format) ? 0 : resolved.bitrate,
         sampleRate: resolved.sampleRate === SOURCE_VALUE ? 0 : Number(resolved.sampleRate),
         channels: resolved.channels === SOURCE_VALUE ? 0 : Number(resolved.channels),
+        volume: resolved.volume,
       };
     });
     const runID = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -465,6 +475,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     sampleRate,
     toolsAvailable,
     tracks,
+    volume,
   ]);
 
   const cancelExport = useCallback(async () => {
@@ -571,6 +582,41 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
 
   const formatLabel = useCallback(
     (value: AudioConvertFormat) => t(`audioConvertTool.formats.${value}`),
+    [t],
+  );
+
+  // 行内音量：继承时显示生效值并附带「跟随全局（xx%）」提示，覆盖后提供复位。
+  const buildVolumeControl = useCallback(
+    ({
+      value,
+      inherited,
+      disabled,
+      ariaLabel,
+      onChange,
+      onReset,
+    }: {
+      value: number;
+      inherited: boolean;
+      disabled: boolean;
+      ariaLabel: string;
+      onChange: (value: number) => void;
+      onReset: () => void;
+    }): TrackVolumeControl => {
+      const display = t('audioConvertTool.volumeValue', { value });
+      return {
+        value,
+        display,
+        inherited,
+        disabled,
+        ariaLabel,
+        followHint: inherited
+          ? t('audioConvertTool.followGlobalValue', { value: display })
+          : undefined,
+        resetLabel: t('audioConvertTool.followGlobal'),
+        onChange,
+        onReset,
+      };
+    },
     [t],
   );
 
@@ -712,6 +758,18 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
               widthClass="w-[112px]"
               onChange={setChannels}
             />
+            <AudioVolumeField
+              label={t('audioConvertTool.volume')}
+              sliderClassName="w-[132px]"
+              control={{
+                value: volume,
+                display: t('audioConvertTool.volumeValue', { value: volume }),
+                inherited: false,
+                disabled: exporting,
+                ariaLabel: t('audioConvertTool.volume'),
+                onChange: setVolume,
+              }}
+            />
           </>
         }
         right={
@@ -808,6 +866,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                     bitrate,
                     sampleRate,
                     channels,
+                    volume,
                   });
                   const trackLossless = isLossless(effective.format);
                   const failures = track.result?.failures ?? [];
@@ -860,7 +919,16 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                         bitrate: t('audioConvertTool.bitrate'),
                         sampleRate: t('audioConvertTool.sampleRate'),
                         channels: t('audioConvertTool.channels'),
+                        volume: t('audioConvertTool.volume'),
                       }}
+                      volume={buildVolumeControl({
+                        value: effective.volume,
+                        inherited: override.volume === undefined,
+                        disabled: exporting,
+                        ariaLabel: fieldForTrack(t('audioConvertTool.volume')),
+                        onChange: (value) => updateOverride(track.path, { volume: value }),
+                        onReset: () => removeOverrideField(track.path, 'volume'),
+                      })}
                       fields={{
                         format: {
                           value: override.format ?? INHERIT_VALUE,

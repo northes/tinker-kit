@@ -40,6 +40,8 @@ export type AudioConvertExportItem = {
   bitrateKbps: number;
   sampleRate: number;
   channels: number;
+  // 百分比，100 为原始音量，0 为静音；前端总是传解析后的整数。
+  volume: number;
 };
 
 export type AudioConvertExportRequest = {

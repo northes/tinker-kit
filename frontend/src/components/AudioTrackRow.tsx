@@ -1,7 +1,14 @@
-import { FolderOpen, MusicNotes, Trash, WarningCircle } from '@phosphor-icons/react';
+import {
+  ArrowCounterClockwise,
+  FolderOpen,
+  MusicNotes,
+  Trash,
+  WarningCircle,
+} from '@phosphor-icons/react';
 import { useId } from 'react';
 
 import { Button } from './ui/button';
+import { Slider } from './ui/slider';
 import { ToolHeaderField } from './shared';
 import {
   Select,
@@ -15,6 +22,25 @@ import {
 export type TrackFieldOption = {
   value: string;
   label: string;
+};
+
+// 音量以百分比表达相对增益，100% 为原始音量；全局与行内共用同一组边界。
+export const AUDIO_VOLUME_MIN = 0;
+export const AUDIO_VOLUME_MAX = 200;
+export const AUDIO_VOLUME_STEP = 5;
+export const AUDIO_VOLUME_DEFAULT = 100;
+
+export type TrackVolumeControl = {
+  value: number;
+  display: string;
+  inherited: boolean;
+  disabled: boolean;
+  ariaLabel: string;
+  // 继承时用于说明「跟随全局（xx%）」，覆盖状态下不传。
+  followHint?: string;
+  resetLabel?: string;
+  onChange: (value: number) => void;
+  onReset?: () => void;
 };
 
 export type TrackFieldControl = {
@@ -50,6 +76,7 @@ export type AudioTrackRowProps = {
     bitrate: string;
     sampleRate: string;
     channels: string;
+    volume: string;
   };
   fields: {
     format: TrackFieldControl;
@@ -57,6 +84,7 @@ export type AudioTrackRowProps = {
     sampleRate: TrackFieldControl;
     channels: TrackFieldControl;
   };
+  volume: TrackVolumeControl;
 };
 
 const STATUS_TONE_CLASS: Record<AudioTrackRowProps['statusTone'], string> = {
@@ -111,6 +139,65 @@ function TrackFieldSelect({
   );
 }
 
+// 工具栏与行内共用：滑块 + 百分比数值，覆盖状态下数值恢复常规色并出现复位按钮。
+export function AudioVolumeField({
+  label,
+  control,
+  sliderClassName = 'w-[112px]',
+}: {
+  label: string;
+  control: TrackVolumeControl;
+  sliderClassName?: string;
+}) {
+  const showReset = !control.inherited && control.onReset && control.resetLabel;
+
+  return (
+    <ToolHeaderField label={label}>
+      <div
+        className="flex h-7 min-w-0 items-center gap-2"
+        title={control.inherited ? control.followHint : undefined}
+      >
+        <Slider
+          className={`${sliderClassName} flex-none`}
+          min={AUDIO_VOLUME_MIN}
+          max={AUDIO_VOLUME_MAX}
+          step={AUDIO_VOLUME_STEP}
+          value={[control.value]}
+          disabled={control.disabled}
+          aria-label={control.ariaLabel}
+          aria-valuetext={control.display}
+          onValueChange={(next) => {
+            const value = Array.isArray(next) ? next[0] : next;
+            if (typeof value !== 'number') return;
+            control.onChange(Math.round(value));
+          }}
+        />
+        <span
+          className={`w-9 flex-none text-right text-[11px] tabular-nums ${
+            control.inherited ? 'text-muted-foreground' : 'text-foreground'
+          }`}
+          title={control.inherited ? control.followHint : undefined}
+        >
+          {control.display}
+        </span>
+        {showReset ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className="flex-none text-muted-foreground/60 hover:text-foreground"
+            onClick={control.onReset}
+            aria-label={control.resetLabel}
+            title={control.resetLabel}
+          >
+            <ArrowCounterClockwise aria-hidden="true" />
+          </Button>
+        ) : null}
+      </div>
+    </ToolHeaderField>
+  );
+}
+
 export function AudioTrackRow({
   index,
   start,
@@ -131,6 +218,7 @@ export function AudioTrackRow({
   openFolderLabel,
   labels,
   fields,
+  volume,
 }: AudioTrackRowProps) {
   const fieldId = useId();
 
@@ -221,6 +309,7 @@ export function AudioTrackRow({
           label={labels.channels}
           control={fields.channels}
         />
+        <AudioVolumeField label={labels.volume} control={volume} />
       </div>
 
       {failureLines.length && failuresExpanded ? (
