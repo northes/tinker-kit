@@ -116,8 +116,8 @@
       "description": "裁剪、扩充并导出图片"
     },
     "audio-convert": {
-      "name": "音频转换",
-      "description": "把一批音频转换成 MP3、WAV、FLAC 等格式"
+      "name": "音频处理",
+      "description": "转换音频格式并设置导出参数"
     },
     "image-manager": {
       "name": "镜像管理",
@@ -161,7 +161,7 @@
     "openUrl": "URL 分析",
     "openQrCode": "二维码",
     "openImage": "图片处理",
-    "openAudioConvert": "音频转换",
+    "openAudioConvert": "音频处理",
     "openImageManager": "镜像管理",
     "openServiceManager": "容器与服务",
     "openSshFiles": "文件管理",

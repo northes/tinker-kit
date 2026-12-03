@@ -116,8 +116,8 @@
       "description": "Crop, expand, and export images"
     },
     "audio-convert": {
-      "name": "Audio Convert",
-      "description": "Convert batches of audio to MP3, WAV, FLAC, and more"
+      "name": "Audio Processing",
+      "description": "Convert audio formats and customize export settings"
     },
     "image-manager": {
       "name": "Image Manager",
@@ -161,7 +161,7 @@
     "openUrl": "URL Analyzer",
     "openQrCode": "QR Code",
     "openImage": "Image Tools",
-    "openAudioConvert": "Audio Convert",
+    "openAudioConvert": "Audio Processing",
     "openImageManager": "Image Manager",
     "openServiceManager": "Containers and Services",
     "openSshFiles": "File Manager",

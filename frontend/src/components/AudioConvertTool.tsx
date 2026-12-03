@@ -3,6 +3,7 @@ import { Dialogs } from '@wailsio/runtime';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Copy,
+  DownloadSimple,
   FolderOpen,
   FolderSimple,
   MusicNotes,
@@ -446,6 +447,15 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
             />
           </>
         }
+        right={
+          <ToolActionButton
+            label={t('audioConvertTool.export')}
+            icon={DownloadSimple}
+            variant="primary"
+            disabled={!sources.length || exporting || !toolsAvailable || stats.scanning}
+            onPress={() => void startExport()}
+          />
+        }
       />
 
       <ToolLayoutContent>
@@ -455,6 +465,118 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
           }`}
           {...fileDrop.dropProps}
         >
+          <div className="flex min-w-0 flex-wrap items-end gap-4 pb-2">
+            <ToolHeaderField label={t('audioConvertTool.format')} htmlFor="audio-convert-format">
+              <Select
+                value={format}
+                items={formatItems}
+                onValueChange={(value) => {
+                  if (value) setFormat(value as AudioConvertFormat);
+                }}
+              >
+                <SelectTrigger
+                  id="audio-convert-format"
+                  size="sm"
+                  className="h-7 w-[132px] text-[11px]"
+                  aria-label={t('audioConvertTool.format')}
+                  disabled={exporting}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {formatItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </ToolHeaderField>
+            {lossless ? null : (
+              <ToolHeaderField label={t('audioConvertTool.bitrate')} htmlFor="audio-convert-bitrate">
+                <Select
+                  value={String(bitrate)}
+                  items={bitrateItems}
+                  onValueChange={(value) => {
+                    if (value) setBitrate(Number(value));
+                  }}
+                >
+                  <SelectTrigger
+                    id="audio-convert-bitrate"
+                    size="sm"
+                    className="h-7 w-[116px] text-[11px]"
+                    aria-label={t('audioConvertTool.bitrate')}
+                    disabled={exporting}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {bitrateItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </ToolHeaderField>
+            )}
+            <ToolHeaderField label={t('audioConvertTool.sampleRate')} htmlFor="audio-convert-sample-rate">
+              <Select
+                value={sampleRate}
+                items={sampleRateItems}
+                onValueChange={(value) => value && setSampleRate(value)}
+              >
+                <SelectTrigger
+                  id="audio-convert-sample-rate"
+                  size="sm"
+                  className="h-7 w-[124px] text-[11px]"
+                  aria-label={t('audioConvertTool.sampleRate')}
+                  disabled={exporting}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {sampleRateItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </ToolHeaderField>
+            <ToolHeaderField label={t('audioConvertTool.channels')} htmlFor="audio-convert-channels">
+              <Select
+                value={channels}
+                items={channelItems}
+                onValueChange={(value) => value && setChannels(value)}
+              >
+                <SelectTrigger
+                  id="audio-convert-channels"
+                  size="sm"
+                  className="h-7 w-[116px] text-[11px]"
+                  aria-label={t('audioConvertTool.channels')}
+                  disabled={exporting}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {channelItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </ToolHeaderField>
+          </div>
           {toolsReady === false ? (
             <div
               role="alert"
@@ -624,119 +746,6 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       </ToolLayoutContent>
 
       <ToolLayoutFooter>
-        <div className="flex min-w-0 flex-wrap items-end gap-4 pt-3">
-          <ToolHeaderField label={t('audioConvertTool.format')} htmlFor="audio-convert-format">
-            <Select
-              value={format}
-              items={formatItems}
-              onValueChange={(value) => {
-                if (value) setFormat(value as AudioConvertFormat);
-              }}
-            >
-              <SelectTrigger
-                id="audio-convert-format"
-                size="sm"
-                className="h-7 w-[132px] text-[11px]"
-                aria-label={t('audioConvertTool.format')}
-                disabled={exporting}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {formatItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </ToolHeaderField>
-          {lossless ? null : (
-            <ToolHeaderField label={t('audioConvertTool.bitrate')} htmlFor="audio-convert-bitrate">
-              <Select
-                value={String(bitrate)}
-                items={bitrateItems}
-                onValueChange={(value) => {
-                  if (value) setBitrate(Number(value));
-                }}
-              >
-                <SelectTrigger
-                  id="audio-convert-bitrate"
-                  size="sm"
-                  className="h-7 w-[116px] text-[11px]"
-                  aria-label={t('audioConvertTool.bitrate')}
-                  disabled={exporting}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {bitrateItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </ToolHeaderField>
-          )}
-          <ToolHeaderField label={t('audioConvertTool.sampleRate')} htmlFor="audio-convert-sample-rate">
-            <Select
-              value={sampleRate}
-              items={sampleRateItems}
-              onValueChange={(value) => value && setSampleRate(value)}
-            >
-              <SelectTrigger
-                id="audio-convert-sample-rate"
-                size="sm"
-                className="h-7 w-[124px] text-[11px]"
-                aria-label={t('audioConvertTool.sampleRate')}
-                disabled={exporting}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {sampleRateItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </ToolHeaderField>
-          <ToolHeaderField label={t('audioConvertTool.channels')} htmlFor="audio-convert-channels">
-            <Select
-              value={channels}
-              items={channelItems}
-              onValueChange={(value) => value && setChannels(value)}
-            >
-              <SelectTrigger
-                id="audio-convert-channels"
-                size="sm"
-                className="h-7 w-[116px] text-[11px]"
-                aria-label={t('audioConvertTool.channels')}
-                disabled={exporting}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {channelItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </ToolHeaderField>
-        </div>
-
         <div className="flex items-center justify-between gap-3 pt-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
             {sources.length ? <span>{t('common.itemCount', { total: sources.length })}</span> : null}
@@ -767,12 +776,6 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                 onPress={() => void openFolder(exportFolder)}
               />
             ) : null}
-            <ToolActionButton
-              label={t('audioConvertTool.export')}
-              variant="primary"
-              disabled={!sources.length || exporting || !toolsAvailable || stats.scanning}
-              onPress={() => void startExport()}
-            />
             {exporting ? (
               <ToolActionButton
                 label={t('audioConvertTool.cancelExport')}
