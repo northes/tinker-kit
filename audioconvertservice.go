@@ -76,25 +76,37 @@ type audioExportProgress struct {
 }
 
 type AudioConvertService struct {
-	lookPath     func(string) (string, error)
-	command      func(context.Context, string, ...string) *exec.Cmd
-	openFolder   func(string) error
-	probeWorkers func(int) int
-	emitProgress func(audioExportProgress)
-	exportSlot   chan struct{}
-	mu           sync.Mutex
-	runs         map[string]context.CancelFunc
-	active       context.CancelFunc
+	lookPath      func(string) (string, error)
+	command       func(context.Context, string, ...string) *exec.Cmd
+	openFolder    func(string) error
+	pickDirectory func() (string, error)
+	probeWorkers  func(int) int
+	emitProgress  func(audioExportProgress)
+	exportSlot    chan struct{}
+	mu            sync.Mutex
+	runs          map[string]context.CancelFunc
+	active        context.CancelFunc
+
+	// 试听预览：临时目录与 token 映射独立于导出锁，导出进行中仍可试听。
+	previewMu      sync.Mutex
+	previewDir     string
+	previewTokens  map[string]string
+	previewCache   map[string]string
+	previewPending map[string]*audioPreviewCall
 }
 
 func NewAudioConvertService() *AudioConvertService {
 	return &AudioConvertService{
-		lookPath:     exec.LookPath,
-		command:      exec.CommandContext,
-		openFolder:   openLocalFolder,
-		probeWorkers: defaultAudioProbeWorkers,
-		exportSlot:   make(chan struct{}, 1),
-		runs:         make(map[string]context.CancelFunc),
+		lookPath:       exec.LookPath,
+		command:        exec.CommandContext,
+		openFolder:     openLocalFolder,
+		pickDirectory:  chooseAudioDirectory,
+		probeWorkers:   defaultAudioProbeWorkers,
+		exportSlot:     make(chan struct{}, 1),
+		runs:           make(map[string]context.CancelFunc),
+		previewTokens:  make(map[string]string),
+		previewCache:   make(map[string]string),
+		previewPending: make(map[string]*audioPreviewCall),
 		emitProgress: func(progress audioExportProgress) {
 			if app := application.Get(); app != nil {
 				app.Event.Emit(audioExportProgressEvent, progress)

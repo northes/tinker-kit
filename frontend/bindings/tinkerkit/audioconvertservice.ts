@@ -18,6 +18,14 @@ export function CancelExport(runID: string): $CancellablePromise<void> {
 }
 
 /**
+ * ChooseDirectory 在 Go 侧发起系统目录面板，用户取消时返回空串与 nil。
+ * 面板不经过前端 Dialogs.OpenFile，避免它在 React 弹窗内被当作窗口模态 sheet 而静默失败。
+ */
+export function ChooseDirectory(): $CancellablePromise<string> {
+    return $Call.ByID(1384315316);
+}
+
+/**
  * ConvertExport 顺序转换一批音频，每个 item 就是一首歌。
  * 取消只停止尚未开始的文件，已开始的写完整。
  */
@@ -56,6 +64,14 @@ export function OpenConvertFolder(path: string): $CancellablePromise<void> {
 }
 
 /**
+ * PreparePreview 返回一条音频的试听地址。
+ * source 直接映射原文件；adjusted 按导出参数转码到系统临时目录，不带音量滤镜。
+ */
+export function PreparePreview(req: $models.AudioPreviewRequest): $CancellablePromise<$models.AudioPreview> {
+    return $Call.ByID(3947395557, req);
+}
+
+/**
  * ProbeInputKind 返回路径对应的来源类型 file 或 folder。符号链接不跟随。
  */
 export function ProbeInputKind(path: string): $CancellablePromise<string> {
@@ -67,4 +83,12 @@ export function ProbeInputKind(path: string): $CancellablePromise<string> {
  */
 export function ProbeTools(): $CancellablePromise<$models.AudioToolAvailability> {
     return $Call.ByID(1714974965);
+}
+
+/**
+ * ReleasePreviews 删除本次会话的全部试听临时文件并清空 token 映射。
+ * 应用退出时由 main 的 shutdown 钩子调用，离开标签时由前端调用。
+ */
+export function ReleasePreviews(): $CancellablePromise<void> {
+    return $Call.ByID(3058955796);
 }

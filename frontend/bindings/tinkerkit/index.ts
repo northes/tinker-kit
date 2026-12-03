@@ -38,6 +38,8 @@ export type {
     AudioExportItemResult,
     AudioExportRequest,
     AudioExportResult,
+    AudioPreview,
+    AudioPreviewRequest,
     AudioSourceFile,
     AudioToolAvailability,
     CompletionOption,

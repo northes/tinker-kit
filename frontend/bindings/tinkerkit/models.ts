@@ -67,6 +67,31 @@ export interface AudioExportResult {
 }
 
 /**
+ * AudioPreview 描述可直接填入 <audio src> 的地址；Cached 表示本次命中缓存。
+ */
+export interface AudioPreview {
+    "url": string;
+    "cached": boolean;
+}
+
+/**
+ * AudioPreviewRequest 是一条音频的试听请求。Mode 为 source 时忽略其余参数，
+ * 为 adjusted 时按 Format/BitrateKbps/SampleRate/Channels 转码。
+ */
+export interface AudioPreviewRequest {
+    "path": string;
+
+    /**
+     * "source" | "adjusted"
+     */
+    "mode": string;
+    "format": string;
+    "bitrateKbps": number;
+    "sampleRate": number;
+    "channels": number;
+}
+
+/**
  * AudioSourceFile 是导入路径枚举出的一条音频，用于生成逐条音频行。
  */
 export interface AudioSourceFile {

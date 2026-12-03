@@ -86,7 +86,14 @@ func (item *AudioExportItem) volumePercent() int {
 	return *item.Volume
 }
 
+// audioFFmpegArgs 生成导出的 ffmpeg 参数，包含音量滤镜。
 func audioFFmpegArgs(input, output string, item AudioExportItem, format audioFormat) []string {
+	return audioFFmpegArgsWithVolume(input, output, item, format, true)
+}
+
+// audioFFmpegArgsWithVolume 生成转换参数；试听预览传 applyVolume=false，
+// 音量由前端 WebAudio 增益施加，避免每次调音量都要重新转码。
+func audioFFmpegArgsWithVolume(input, output string, item AudioExportItem, format audioFormat, applyVolume bool) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-xerror", "-n",
 		"-protocol_whitelist", "file", "-i", input, "-map", "0:a:0", "-map_metadata", "0", "-c:a", format.codec,
 	}
@@ -106,7 +113,7 @@ func audioFFmpegArgs(input, output string, item AudioExportItem, format audioFor
 		args = append(args, "-ac", strconv.Itoa(item.Channels))
 	}
 	// 音量只在偏离原始音量时追加；factor 取最短十进制表示，避免出现 1.500000。
-	if volume := item.volumePercent(); volume != audioVolumeDefault {
+	if volume := item.volumePercent(); applyVolume && volume != audioVolumeDefault {
 		args = append(args, "-af", "volume="+strconv.FormatFloat(float64(volume)/100, 'f', -1, 64))
 	}
 	return append(args, output)
@@ -173,14 +180,19 @@ func claimAudioPath(dir, stem, ext string, claim func(string) error) (string, bo
 	return "", false, &localizedError{Key: "errors.audio.outputNameExhausted"}
 }
 
-func audioConversionError(stderr []byte, err error) error {
+// audioStderrDetail 截取 ffmpeg 输出的末尾 500 个字符，保留最有用的失败信息。
+func audioStderrDetail(stderr []byte) string {
 	detail := []rune(strings.TrimSpace(strings.ToValidUTF8(string(stderr), "")))
 	const maxDetail = 500
 	if len(detail) > maxDetail {
 		detail = detail[len(detail)-maxDetail:]
 	}
-	if len(detail) != 0 {
-		return &localizedError{Key: "errors.audio.convertFailed", Detail: string(detail), cause: err}
+	return string(detail)
+}
+
+func audioConversionError(stderr []byte, err error) error {
+	if detail := audioStderrDetail(stderr); detail != "" {
+		return &localizedError{Key: "errors.audio.convertFailed", Detail: detail, cause: err}
 	}
 	return userErrorCause("errors.audio.convertFailed", err)
 }

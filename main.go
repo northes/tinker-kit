@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -108,11 +110,16 @@ func main() {
 	networkTestService := NewNetworkTestService(cfgService)
 	dockService := dock.New()
 	isQuitting := false
+	// 静态资源路由：/audio-preview/ 由试听服务输出，其余路径落回内嵌前端产物。
+	assetHandler := application.AssetFileServerFS(assets)
+	assetMux := http.NewServeMux()
+	assetMux.HandleFunc(audioPreviewURLPrefix, audioConvertService.serveAudioPreview)
+	assetMux.Handle("/", assetHandler)
 	app := application.New(application.Options{
 		Name:        appName,
 		Description: "Local-first developer utility launcher",
 		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(assets),
+			Handler: assetMux,
 		},
 		Services: []application.Service{
 			application.NewService(cfgService),
@@ -178,6 +185,8 @@ func main() {
 	app.OnShutdown(portService.shutdown)
 	app.OnShutdown(jsonPipelineService.shutdown)
 	app.OnShutdown(networkTestService.shutdown)
+	// 试听临时文件随应用退出清理，避免在系统临时目录残留。
+	app.OnShutdown(func() { _ = audioConvertService.ReleasePreviews(context.Background()) })
 
 	startupCfg := cfgService.Get()
 	startupDark := windowChromeDark(startupCfg)
