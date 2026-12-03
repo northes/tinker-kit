@@ -57,6 +57,42 @@
 
     `AudioExportItemResult` 精简为每项一条音频的结果：`Path`、`OutputPath`（失败时为空）、`Renamed`、`Failures`（0 或 1 条）。进度事件 `audio-convert:progress` 的 `itemIndex` 改为音频行序号。
 
+16. 导出弹窗里「选择文件夹…」必须真的能弹出系统目录面板。当前缺陷：该入口由前端 `Dialogs.OpenFile` 发起，Wails 会把面板作为窗口模态 sheet 挂到主窗口（`beginSheetModalForWindow:`），在「React 弹窗 + Base UI Select item-press」这条路径上会静默失败（`PromptForSingleSelection` 在门禁不满足时直接返回空串，前端 `pickOutputDir` 拿到空值就 `return`，界面上毫无反馈）。改为由 Go 侧新增 `ChooseDirectory` 方法发起（与本仓库所有可用的目录选择一致：`imageexport.go`、`sshfiledownload.go` 都是 Go 侧调用、面板非模态），失败时把错误返回前端并用 toast 展示。
+17. 每条音频提供两个试听按钮：「播放源」与「播放调整后」，位置在行首文件名之后，折叠状态下也可见。
+   - 播放范围：整首，再点暂停。
+   - 同时只播一条：点另一条或另一个按钮会停掉当前正在播的。
+   - 播放中：该按钮变为暂停图标，并在该行内显示一条细进度线。
+   - 音量即时生效：试听时音量用 WebAudio `GainNode` 实时应用（`volume/100`），拖动音量滑块时正在播放的声音立即变化，不重启播放。
+   - 「播放调整后」按该条当前生效参数用 ffmpeg 转一份临时文件后播放（与导出产物同参数，但**不**带音量滤镜，音量仍由前端增益施加）；同一组参数的结果按 `(路径, mtime, size, format, bitrateKbps, sampleRate, channels)` 缓存，参数改动后下次播放重新转码。临时文件在离开标签时清理。
+18. 每条音频的单独调节默认折叠，折叠时行只有一行：两个试听按钮、文件名、相对路径、状态、移除；点整行展开/收起（各自独立，可同时展开多条），行内按钮与控件上的点击不触发展开。展开后显示现有五个参数控件。
+   - 折叠状态若有字段被单独覆盖，行上显示「已改 N 项」徽标（N 为被覆盖字段数，1–5）；展开后每个被覆盖字段仍有圆点标记。
+   - 展开状态只活在当前标签运行内，不持久化。
+   - 虚拟列表按展开状态变化行高，滚动位置不跳。
+
+16. 接口契约（新增，`frontend/bindings/` 由 Go 侧重新生成，前端不得手改）：
+
+    ```go
+    type AudioPreviewRequest struct {
+        Path        string `json:"path"`
+        Mode        string `json:"mode"` // "source" | "adjusted"
+        Format      string `json:"format"`
+        BitrateKbps int    `json:"bitrateKbps"`
+        SampleRate  int    `json:"sampleRate"`
+        Channels    int    `json:"channels"`
+    }
+
+    type AudioPreview struct {
+        URL    string `json:"url"`    // 形如 /audio-preview/<token>，直接给 <audio src>
+        Cached bool   `json:"cached"`
+    }
+
+    func (s *AudioConvertService) ChooseDirectory(ctx context.Context) (string, error)
+    func (s *AudioConvertService) PreparePreview(ctx context.Context, req AudioPreviewRequest) (AudioPreview, error)
+    func (s *AudioConvertService) ReleasePreviews(ctx context.Context) error
+    ```
+
+    静态资源路由：`main.go` 的 `Assets.Handler` 包一层 mux，`/audio-preview/` 前缀由 Go 侧 `http.ServeContent` 输出（支持 Range 以便拖动进度），其余路径落回 `application.AssetFileServerFS(assets)`。预览文件放在系统临时目录，应用退出与 `ReleasePreviews` 时删除。
+
 ## 已定决策
 
 - 列表单位：导入后逐条音频成行（用户确认）。
@@ -72,6 +108,12 @@
 - 音量以百分比表达相对增益，中点 100% 为原始音量（用户确认）；范围取 0–200%，步进 5%。
 - 音量与其它四个参数一样逐条可覆盖、默认跟随全局（用户确认）。
 - 后端按线性 `volume=<百分比/100>` 增益处理，100% 时不追加 `-af` 以保持参数不变；不做响度归一化与自动限幅（超过 100% 可能削波，交由用户判断）。
+
+- 导出目录选择改由 Go 侧发起（非模态面板），而不是先关 React 弹窗再调原生面板：仓库里所有能用的目录选择都在 Go 侧，且 Go 侧能把失败原因返回前端（用户报告「点选择文件夹…毫无反应」时前端连错误都拿不到）。
+- 「播放调整后」按导出参数转码但不带音量滤镜，音量统一由前端 `GainNode` 施加：这样拖动音量时源与调整后两条都能即时变化，不必每次重转（用户确认「音量即时，其余参数转码后播」）。
+- 试听整首、同时只播一条、播放中按钮变暂停并显示行内细进度线（用户确认）。
+- 行默认折叠、点整行切换且各自独立、折叠时只显示「已改 N 项」徽标不显示参数摘要（用户确认）。
+- 两个试听按钮放行首文件名之后，折叠状态下也可见（用户确认）。
 
 ## 非目标
 
@@ -95,6 +137,14 @@
 10. 音量滑块中点为 100%，拖到 200% 导出后响度明显高于原始、拖到 50% 明显更低；拖到 0% 导出为静音；音量保持 100% 时 ffmpeg 参数与改动前一致。
 11. 第 2 行音量单独改为 150%，再把全局音量改为 80%，第 2 行仍是 150%，其余行跟随 80%。
 
+12. 打开导出弹窗点「选择文件夹…」，系统目录面板正常弹出；选完目录后弹窗内显示该路径，取消选择时弹窗保持原状且有可见提示。
+13. 折叠状态下点行内「播放源」听到原始音频，点「播放调整后」在该行参数为 48 kHz/单声道时听到相应变化；音量 0% 时试听静音，200% 时明显更响且切换音量无需重新开始播放。
+14. 播放某行后点另一行的播放按钮，前一条立即停止；播放中的按钮显示暂停图标且该行出现进度线。
+15. 默认全部折叠；点整行展开出现五个控件，再点收起；点行内按钮（播放、移除、展开箭头）不触发展开。
+16. 把第 2 行格式与音量都改掉后收起该行，行上显示「已改 2 项」；把它改回全部跟随全局后徽标消失。
+17. 展开多行、滚动列表、收起其中一行，滚动位置不跳变，行高按内容测量。
+18. 中英文文案同步，无硬编码中文；`wails3 task common:generate:bindings` 后类型检查通过；试听临时文件在离开标签后不再残留。
+
 ## 待定问题
 
 无。
@@ -117,3 +167,8 @@
   1. 音量触发器的可访问名带上当前百分比与来源（文件名 / 工具栏），覆盖态另标「已覆盖」；滑块仍用不带数值的名称，数值由 `aria-valuetext` 播报，避免双重播报。
   2. 五个控件的「已覆盖」圆点改为恒定占位的 6px 槽位（继承时 `invisible`），内边距统一为 `pl-2.5 pr-2`；覆盖状态切换不再推挤文字，五个控件文字左缘对齐。四个 `Select` 的同类问题一并修掉。
   3. 工具栏全局音量不再显示圆点（它本身就是全局值，圆点语义只属于行内覆盖）。
+
+- 2026-12-03：新增试听、折叠与导出目录修复（用户提出「导出时选不了目标文件夹」「每个 item 加两个播放按钮」「单独调节默认折叠并显示已改信息」）：
+  1. 导出目录选择改由 Go 侧 `ChooseDirectory` 发起，修复在 React 弹窗内点「选择文件夹…」无反应的问题；失败时前端有可见反馈。根因：JS 发起的 `Dialogs.OpenFile` 被 Wails 作为窗口模态 sheet 呈现，在这条路径上静默失败（`PromptForSingleSelection` 门禁不满足时返回空串），前端拿到空值直接返回、错误又显示在弹窗下层。
+  2. 每条音频新增「播放源」「播放调整后」两个试听按钮，整首播放、同时只播一条、播放中显示暂停图标与行内进度线；音量用 WebAudio 增益即时生效，调整后试听走 ffmpeg 临时文件并缓存。
+  3. 每条音频的参数控件默认折叠，点整行展开，折叠时用「已改 N 项」徽标提示已单独修改。
