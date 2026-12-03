@@ -295,7 +295,7 @@ export default function TextGeneratorTool({
               </ToolHeaderField>
               <div className="grid min-w-72 gap-1">
                 <div className="flex items-center justify-between text-[10px] font-medium text-muted-foreground">
-                  <Label id="text-generator-length">{t('textGeneratorTool.length')}</Label>
+                  <span id="text-generator-length">{t('textGeneratorTool.length')}</span>
                   <span className="tabular-nums">{length}</span>
                 </div>
                 <Slider
