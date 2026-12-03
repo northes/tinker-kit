@@ -1,31 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Dialogs } from '@wailsio/runtime';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Copy,
   DownloadSimple,
   FolderOpen,
-  FolderSimple,
   MusicNotes,
   SpinnerGap,
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
-import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { LuInbox } from 'react-icons/lu';
 
 import { formatBackendError } from '../lib/backend-error';
 import {
+  type AudioConvertExportItem,
   type AudioConvertFormat,
-  type AudioConvertScanStatus,
-  type AudioConvertSourceKind,
+  type AudioConvertItemResult,
+  type AudioConvertTrack,
   getAudioConvertBackend,
   listenAudioConvertProgress,
-  scanAudioSources,
-  summarizeItemResult,
 } from '../lib/audioConvertBackend';
 import { hostOS } from '../app/window-appearance';
+import { AudioExportDialog } from './AudioExportDialog';
+import { AudioTrackRow } from './AudioTrackRow';
 import { useFileDrop } from './fileDrop';
 import { toast } from './ui/toast';
 import {
@@ -50,34 +49,39 @@ import {
 
 type FormatOption = {
   value: AudioConvertFormat;
-  extension: string;
-  folderSuffix: string;
   lossless: boolean;
 };
 
 export const AUDIO_CONVERT_FORMATS: FormatOption[] = [
-  { value: 'mp3', extension: 'mp3', folderSuffix: 'mp3', lossless: false },
-  { value: 'm4a', extension: 'm4a', folderSuffix: 'm4a', lossless: false },
-  { value: 'wav', extension: 'wav', folderSuffix: 'wav', lossless: true },
-  { value: 'flac', extension: 'flac', folderSuffix: 'flac', lossless: true },
-  { value: 'ogg', extension: 'ogg', folderSuffix: 'ogg', lossless: false },
-  { value: 'opus', extension: 'opus', folderSuffix: 'opus', lossless: false },
-  { value: 'aiff', extension: 'aiff', folderSuffix: 'aiff', lossless: true },
-  { value: 'alac', extension: 'm4a', folderSuffix: 'alac', lossless: true },
-  { value: 'ac3', extension: 'ac3', folderSuffix: 'ac3', lossless: false },
-  { value: 'wma', extension: 'wma', folderSuffix: 'wma', lossless: false },
+  { value: 'mp3', lossless: false },
+  { value: 'm4a', lossless: false },
+  { value: 'wav', lossless: true },
+  { value: 'flac', lossless: true },
+  { value: 'ogg', lossless: false },
+  { value: 'opus', lossless: false },
+  { value: 'aiff', lossless: true },
+  { value: 'alac', lossless: true },
+  { value: 'ac3', lossless: false },
+  { value: 'wma', lossless: false },
 ];
 
 export const AUDIO_CONVERT_BITRATES = [64, 96, 128, 160, 192, 256, 320] as const;
 const DEFAULT_BITRATE = 192;
 const SAMPLE_RATES = [22050, 44100, 48000, 96000] as const;
+const MAX_RECENT_DIRS = 3;
+
+// 采样率与声道的「跟随源」全局值；行内继承用独立哨兵，两者不能混用。
 const SOURCE_VALUE = 'source';
+const INHERIT_VALUE = 'inherit';
 
 const FFMPEG_INSTALL_MAC = 'brew install ffmpeg';
 const FFMPEG_INSTALL_WINDOWS = 'winget install Gyan.FFmpeg';
 const FFMPEG_INSTALL_LINUX = 'sudo apt install ffmpeg';
 
-type FfmpegInstallRow = { command: string; labelKey?: 'ffmpegInstallWindows' | 'ffmpegInstallLinux' };
+type FfmpegInstallRow = {
+  command: string;
+  labelKey?: 'ffmpegInstallWindows' | 'ffmpegInstallLinux';
+};
 
 function getFfmpegInstallRows(): FfmpegInstallRow[] {
   if (hostOS === 'darwin') {
@@ -89,23 +93,23 @@ function getFfmpegInstallRows(): FfmpegInstallRow[] {
   ];
 }
 
-type SourceResult = {
-  succeeded: number;
-  failed: number;
-  skipped: number;
-  renamed: number;
-  failures: { path: string; reason: string }[];
+type TrackOverride = {
+  format?: AudioConvertFormat;
+  bitrate?: number;
+  sampleRate?: string;
+  channels?: string;
 };
 
-type SourceItem = {
-  path: string;
-  name: string;
-  kind: AudioConvertSourceKind;
-  status: AudioConvertScanStatus;
-  count: number;
-  detail?: string;
+type TrackItem = AudioConvertTrack & {
   progress?: { done: number; total: number };
-  result?: SourceResult;
+  result?: AudioConvertItemResult;
+};
+
+type EffectiveTrackSettings = {
+  format: AudioConvertFormat;
+  bitrate: number;
+  sampleRate: string;
+  channels: string;
 };
 
 function baseName(path: string) {
@@ -117,29 +121,104 @@ function isLossless(format: AudioConvertFormat) {
   return AUDIO_CONVERT_FORMATS.find((item) => item.value === format)?.lossless ?? false;
 }
 
+function resolveTrackSettings(
+  track: AudioConvertTrack,
+  override: TrackOverride,
+  globals: EffectiveTrackSettings,
+): EffectiveTrackSettings {
+  return {
+    format: override.format ?? globals.format,
+    bitrate: override.bitrate ?? globals.bitrate,
+    sampleRate: override.sampleRate ?? globals.sampleRate,
+    channels: override.channels ?? globals.channels,
+  };
+}
+
 // 空态用已安装的 lucide 收件箱，避开侧栏 Waveform；ToolEmptyState 只接受 phosphor 图标。
 const emptyStateIcon = (({ className }: { className?: string }) => (
   <LuInbox className={className} aria-hidden />
 )) as unknown as Icon;
 
+function ToolbarSelect({
+  id,
+  label,
+  value,
+  display,
+  items,
+  disabled,
+  muted,
+  widthClass,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  display: string;
+  items: { value: string; label: string }[];
+  disabled: boolean;
+  muted?: boolean;
+  widthClass: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <ToolHeaderField label={label} htmlFor={id}>
+      <Select
+        value={value}
+        items={items}
+        onValueChange={(next) => {
+          if (next) onChange(next);
+        }}
+      >
+        <SelectTrigger
+          id={id}
+          size="sm"
+          className={`h-7 ${widthClass} text-[11px]`}
+          aria-label={label}
+          disabled={disabled}
+        >
+          <SelectValue className={muted ? 'text-muted-foreground' : undefined}>
+            {display}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {items.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </ToolHeaderField>
+  );
+}
+
 export default function AudioConvertTool({ active }: { active?: boolean }) {
   const { t } = useTranslation();
-  const [sources, setSources] = useState<SourceItem[]>([]);
+  const fieldId = useId();
+  const [tracks, setTracks] = useState<TrackItem[]>([]);
+  const [overrides, setOverrides] = useState<Record<string, TrackOverride>>({});
   const [format, setFormat] = useState<AudioConvertFormat>('mp3');
   const [bitrate, setBitrate] = useState<number>(DEFAULT_BITRATE);
   const [sampleRate, setSampleRate] = useState<string>(SOURCE_VALUE);
   const [channels, setChannels] = useState<string>(SOURCE_VALUE);
   const [toolsReady, setToolsReady] = useState<boolean | null>(null);
   const [frontendError, setFrontendError] = useState('');
+  const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportFolder, setExportFolder] = useState('');
   const [canceled, setCanceled] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [exportTargetDir, setExportTargetDir] = useState('');
+  const [recentDirs, setRecentDirs] = useState<string[]>([]);
+  const [keepStructure, setKeepStructure] = useState(true);
   const runIDRef = useRef('');
-  const sourcesRef = useRef<SourceItem[]>([]);
+  const tracksRef = useRef<TrackItem[]>([]);
 
-  sourcesRef.current = sources;
+  tracksRef.current = tracks;
 
   const lossless = isLossless(format);
   const toolsAvailable = toolsReady === true;
@@ -174,78 +253,72 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     };
   }, []);
 
-  const scanSources = useCallback(
-    async (targets: { path: string; kind: AudioConvertSourceKind }[]) => {
-      if (!targets.length) return;
-      const paths = targets.map((item) => item.path);
-      setSources((current) =>
-        current.map((item) =>
-          paths.includes(item.path) ? { ...item, status: 'scanning', detail: undefined } : item,
-        ),
-      );
+  const addPaths = useCallback(
+    async (paths: string[]) => {
+      const normalized = [...new Set(paths.map((path) => path.trim()).filter(Boolean))];
+      if (!normalized.length) return;
+      setFrontendError('');
+      setImporting(true);
       try {
         const backend = await getAudioConvertBackend();
-        const results = await scanAudioSources(backend, targets);
-        const byPath = new Map(results.map((result) => [result.path, result]));
-        setSources((current) =>
-          current.map((item) => {
-            const result = byPath.get(item.path);
-            if (!result) return item;
-            return {
-              ...item,
-              kind: result.kind,
-              status: result.status,
-              count: result.count,
-              detail: result.detail ? formatBackendError(result.detail) : undefined,
-            };
+        // 逐来源展开成音频行；单个来源失败不影响其它来源。
+        const outcomes = await Promise.all(
+          normalized.map(async (path) => {
+            try {
+              return { path, items: await backend.listAudios(path) };
+            } catch (error) {
+              return { path, error };
+            }
           }),
         );
+        const seen = new Set(tracksRef.current.map((track) => track.path));
+        const added: TrackItem[] = [];
+        for (const outcome of outcomes) {
+          if ('error' in outcome) {
+            toast.add({
+              title: t('audioConvertTool.sourceReadFailed', { name: baseName(outcome.path) }),
+              description: formatBackendError(outcome.error),
+              type: 'error',
+            });
+            continue;
+          }
+          const { path, items } = outcome;
+          if (!items.length) {
+            toast.add({
+              title: t('audioConvertTool.noAudioInSource', { name: baseName(path) }),
+              type: 'warning',
+            });
+            continue;
+          }
+          for (const item of items) {
+            if (seen.has(item.path)) continue;
+            seen.add(item.path);
+            added.push({ ...item });
+          }
+        }
+        if (added.length) {
+          setTracks((current) => [...current, ...added]);
+          setCanceled(false);
+        }
       } catch (error) {
-        const detail = formatBackendError(error);
-        setSources((current) =>
-          current.map((item) =>
-            paths.includes(item.path) ? { ...item, status: 'failed', detail } : item,
-          ),
-        );
+        setFrontendError(formatBackendError(error));
+      } finally {
+        setImporting(false);
       }
     },
-    [],
-  );
-
-  const addPaths = useCallback(
-    (paths: string[]) => {
-      const normalized = paths.map((path) => path.trim()).filter(Boolean);
-      if (!normalized.length) return;
-      const seen = new Set(sourcesRef.current.map((item) => item.path));
-      const added: SourceItem[] = [];
-      for (const path of normalized) {
-        if (seen.has(path)) continue;
-        seen.add(path);
-        added.push({
-          path,
-          name: baseName(path),
-          kind: 'file',
-          status: 'scanning',
-          count: 0,
-        });
-      }
-      if (!added.length) return;
-      setSources((current) => [...current, ...added]);
-      void scanSources(added.map((item) => ({ path: item.path, kind: item.kind })));
-    },
-    [scanSources],
+    [t],
   );
 
   const fileDrop = useFileDrop({
     id: 'audio-convert-drop',
-    enabled: !exporting,
+    enabled: !exporting && !importing,
     pick: {
       Title: t('audioConvertTool.selectFilesTitle'),
       CanChooseFiles: true,
       CanChooseDirectories: true,
       AllowsMultipleSelection: true,
     },
-    onPaths: addPaths,
+    onPaths: (paths) => void addPaths(paths),
     onError: (error) => setFrontendError(formatBackendError(error)),
   });
 
@@ -264,13 +337,20 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     [t],
   );
 
-  const removeSource = useCallback((path: string) => {
-    setSources((current) => current.filter((item) => item.path !== path));
+  const removeTrack = useCallback((path: string) => {
+    setTracks((current) => current.filter((track) => track.path !== path));
+    setOverrides((current) => {
+      if (!(path in current)) return current;
+      const next = { ...current };
+      delete next[path];
+      return next;
+    });
     setExpanded((current) => current.filter((item) => item !== path));
   }, []);
 
-  const clearSources = useCallback(() => {
-    setSources([]);
+  const clearTracks = useCallback(() => {
+    setTracks([]);
+    setOverrides({});
     setExpanded([]);
     setCanceled(false);
   }, []);
@@ -278,11 +358,11 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   useEffect(() => {
     return listenAudioConvertProgress((progress) => {
       if (progress.runID !== runIDRef.current) return;
-      setSources((current) =>
-        current.map((item, index) => {
-          if (index !== progress.itemIndex) return item;
+      setTracks((current) =>
+        current.map((track, index) => {
+          if (index !== progress.itemIndex) return track;
           return {
-            ...item,
+            ...track,
             progress: { done: progress.processed, total: progress.total },
           };
         }),
@@ -290,27 +370,58 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     });
   }, []);
 
+  const rememberOutputDir = useCallback((outputDir: string) => {
+    const value = outputDir.trim();
+    if (!value) return;
+    setRecentDirs((current) =>
+      [value, ...current.filter((item) => item !== value)].slice(0, MAX_RECENT_DIRS),
+    );
+  }, []);
+
   const chooseOutputDir = useCallback(async () => {
-    const result = await Dialogs.OpenFile({
-      Title: t('audioConvertTool.selectFolderTitle'),
-      CanChooseFiles: false,
-      CanChooseDirectories: true,
-      CanCreateDirectories: true,
-    } as Parameters<typeof Dialogs.OpenFile>[0]);
-    const path = Array.isArray(result) ? result[0] : result;
-    return path || '';
+    try {
+      const result = await Dialogs.OpenFile({
+        Title: t('audioConvertTool.selectFolderTitle'),
+        CanChooseFiles: false,
+        CanChooseDirectories: true,
+        CanCreateDirectories: true,
+      } as Parameters<typeof Dialogs.OpenFile>[0]);
+      const path = Array.isArray(result) ? result[0] : result;
+      return path || '';
+    } catch (error) {
+      setFrontendError(formatBackendError(error));
+      return '';
+    }
   }, [t]);
 
-  const startExport = useCallback(async () => {
-    if (!sources.length || exporting || !toolsAvailable) return;
-    if (sources.some((item) => item.status === 'scanning')) return;
+  const pickOutputDir = useCallback(async () => {
     const outputDir = await chooseOutputDir();
     if (!outputDir) return;
+    setExportTargetDir(outputDir);
+    rememberOutputDir(outputDir);
+  }, [chooseOutputDir, rememberOutputDir]);
+
+  const startExport = useCallback(async () => {
+    if (!tracks.length || exporting || !toolsAvailable || !exportTargetDir.trim()) return;
+    const outputDir = exportTargetDir.trim();
     setFrontendError('');
     setCanceled(false);
-    setSources((current) =>
-      current.map((item) => ({ ...item, result: undefined, progress: undefined })),
+    setExportDialogOpen(false);
+    setTracks((current) =>
+      current.map((track) => ({ ...track, result: undefined, progress: undefined })),
     );
+    const globals: EffectiveTrackSettings = { format, bitrate, sampleRate, channels };
+    const items: AudioConvertExportItem[] = tracks.map((track) => {
+      const resolved = resolveTrackSettings(track, overrides[track.path] ?? {}, globals);
+      return {
+        path: track.path,
+        root: track.root,
+        format: resolved.format,
+        bitrateKbps: isLossless(resolved.format) ? 0 : resolved.bitrate,
+        sampleRate: resolved.sampleRate === SOURCE_VALUE ? 0 : Number(resolved.sampleRate),
+        channels: resolved.channels === SOURCE_VALUE ? 0 : Number(resolved.channels),
+      };
+    });
     const runID = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     runIDRef.current = runID;
     setExporting(true);
@@ -318,23 +429,21 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       const backend = await getAudioConvertBackend();
       const result = await backend.convertExport({
         runID,
-        items: sources.map((item) => ({ type: item.kind, path: item.path })),
+        items,
         outputDir,
-        format,
-        bitrateKbps: lossless ? 0 : bitrate,
-        sampleRate: sampleRate === SOURCE_VALUE ? 0 : Number(sampleRate),
-        channels: channels === SOURCE_VALUE ? 0 : Number(channels),
+        keepStructure,
       });
+      rememberOutputDir(outputDir);
       setExportFolder(outputDir);
-      setSources((current) =>
-        current.map((item, index) => {
-          const row = result.items[index];
-          if (!row) return item;
-          const summary = summarizeItemResult(row);
+      const byPath = new Map(result.items.map((item) => [item.path, item]));
+      setTracks((current) =>
+        current.map((track) => {
+          const row = byPath.get(track.path);
+          if (!row) return track;
           return {
-            ...item,
+            ...track,
             progress: { done: row.processed, total: row.total },
-            result: summary,
+            result: row,
           };
         }),
       );
@@ -347,13 +456,15 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   }, [
     bitrate,
     channels,
-    chooseOutputDir,
+    exportTargetDir,
     exporting,
     format,
-    lossless,
+    keepStructure,
+    overrides,
+    rememberOutputDir,
     sampleRate,
-    sources,
     toolsAvailable,
+    tracks,
   ]);
 
   const cancelExport = useCallback(async () => {
@@ -373,20 +484,34 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     );
   }, []);
 
+  const updateOverride = useCallback((path: string, patch: Partial<TrackOverride>) => {
+    setOverrides((current) => {
+      const next = { ...current };
+      next[path] = { ...(next[path] ?? {}), ...patch };
+      return next;
+    });
+  }, []);
+
+  const removeOverrideField = useCallback((path: string, field: keyof TrackOverride) => {
+    setOverrides((current) => {
+      const existing = current[path];
+      if (!existing || existing[field] === undefined) return current;
+      const record = { ...existing };
+      delete record[field];
+      const next = { ...current };
+      if (Object.keys(record).length) next[path] = record;
+      else delete next[path];
+      return next;
+    });
+  }, []);
+
   const virtualizer = useVirtualizer({
-    count: sources.length,
+    count: tracks.length,
     getScrollElement: () => viewport,
-    estimateSize: () => 52,
+    // 两行：标题行 + 参数行；实际高度仍由 measureElement 测量。
+    estimateSize: () => 76,
     overscan: 8,
   });
-
-  const stats = useMemo(() => {
-    const folders = sources.filter((item) => item.kind === 'folder').length;
-    const files = sources.length - folders;
-    const totalAudio = sources.reduce((sum, item) => sum + (item.count || 0), 0);
-    const scanning = sources.some((item) => item.status === 'scanning');
-    return { folders, files, totalAudio, scanning };
-  }, [sources]);
 
   const formatItems = useMemo(
     () =>
@@ -426,6 +551,103 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     [t],
   );
 
+  const sampleRateLabel = useCallback(
+    (value: string) =>
+      value === SOURCE_VALUE
+        ? t('audioConvertTool.followSource')
+        : t('audioConvertTool.sampleRateValue', { value: Number(value) / 1000 }),
+    [t],
+  );
+
+  const channelsLabel = useCallback(
+    (value: string) => {
+      if (value === SOURCE_VALUE) return t('audioConvertTool.followSource');
+      return value === '1'
+        ? t('audioConvertTool.channelMono')
+        : t('audioConvertTool.channelStereo');
+    },
+    [t],
+  );
+
+  const formatLabel = useCallback(
+    (value: AudioConvertFormat) => t(`audioConvertTool.formats.${value}`),
+    [t],
+  );
+
+  // 每行四个字段共享同一套下拉项；首项固定为「跟随全局」，label 带当前全局生效值。
+  const inheritItems = useMemo(
+    () => ({
+      format: [
+        {
+          value: INHERIT_VALUE,
+          label: t('audioConvertTool.followGlobalValue', { value: formatLabel(format) }),
+        },
+        ...formatItems,
+      ],
+      bitrate: [
+        {
+          value: INHERIT_VALUE,
+          label: t('audioConvertTool.followGlobalValue', {
+            value: t('audioConvertTool.bitrateValue', { value: bitrate }),
+          }),
+        },
+        ...bitrateItems,
+      ],
+      sampleRate: [
+        {
+          value: INHERIT_VALUE,
+          label: t('audioConvertTool.followGlobalValue', {
+            value: sampleRateLabel(sampleRate),
+          }),
+        },
+        ...sampleRateItems,
+      ],
+      channels: [
+        {
+          value: INHERIT_VALUE,
+          label: t('audioConvertTool.followGlobalValue', {
+            value: channelsLabel(channels),
+          }),
+        },
+        ...channelItems,
+      ],
+    }),
+    [
+      bitrate,
+      bitrateItems,
+      channelItems,
+      channels,
+      channelsLabel,
+      format,
+      formatItems,
+      formatLabel,
+      sampleRate,
+      sampleRateItems,
+      sampleRateLabel,
+      t,
+    ],
+  );
+
+  const statusLabel = (track: TrackItem) => {
+    if (track.result && !exporting) {
+      const { failures, outputPath, renamed } = track.result;
+      if (failures.length) {
+        return t('audioConvertTool.resultFailed', { total: failures.length });
+      }
+      if (!outputPath) return t('audioConvertTool.notExported');
+      const parts = [t('audioConvertTool.resultSucceeded', { total: 1 })];
+      if (renamed) parts.push(t('audioConvertTool.resultRenamed', { total: 1 }));
+      return parts.join(' · ');
+    }
+    const progress = track.progress;
+    if (progress && progress.total > 0) {
+      return t('audioConvertTool.progress', progress);
+    }
+    if (exporting) return t('audioConvertTool.statusWaiting');
+    if (canceled) return t('audioConvertTool.notExported');
+    return t('audioConvertTool.statusReady');
+  };
+
   return (
     <ToolLayout>
       <ToolLayoutToolbar
@@ -435,15 +657,60 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
               label={t('audioConvertTool.selectFiles')}
               icon={MusicNotes}
               variant="secondary"
-              disabled={exporting}
+              disabled={exporting || importing}
               onPress={() => void fileDrop.pick()}
             />
             <ToolActionButton
               label={t('audioConvertTool.clearList')}
               icon={X}
               variant="tertiary"
-              disabled={exporting || !sources.length}
-              onPress={clearSources}
+              disabled={exporting || !tracks.length}
+              onPress={clearTracks}
+            />
+            <ToolbarSelect
+              id={`${fieldId}-format`}
+              label={t('audioConvertTool.format')}
+              value={format}
+              display={formatLabel(format)}
+              items={formatItems}
+              disabled={exporting}
+              widthClass="w-[120px]"
+              onChange={(value) => setFormat(value as AudioConvertFormat)}
+            />
+            <ToolbarSelect
+              id={`${fieldId}-bitrate`}
+              label={t('audioConvertTool.bitrate')}
+              value={String(bitrate)}
+              display={
+                lossless
+                  ? t('audioConvertTool.notApplicable')
+                  : t('audioConvertTool.bitrateValue', { value: bitrate })
+              }
+              items={bitrateItems}
+              disabled={exporting || lossless}
+              muted={lossless}
+              widthClass="w-[112px]"
+              onChange={(value) => setBitrate(Number(value))}
+            />
+            <ToolbarSelect
+              id={`${fieldId}-sample-rate`}
+              label={t('audioConvertTool.sampleRate')}
+              value={sampleRate}
+              display={sampleRateLabel(sampleRate)}
+              items={sampleRateItems}
+              disabled={exporting}
+              widthClass="w-[120px]"
+              onChange={setSampleRate}
+            />
+            <ToolbarSelect
+              id={`${fieldId}-channels`}
+              label={t('audioConvertTool.channels')}
+              value={channels}
+              display={channelsLabel(channels)}
+              items={channelItems}
+              disabled={exporting}
+              widthClass="w-[112px]"
+              onChange={setChannels}
             />
           </>
         }
@@ -452,8 +719,8 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
             label={t('audioConvertTool.export')}
             icon={DownloadSimple}
             variant="primary"
-            disabled={!sources.length || exporting || !toolsAvailable || stats.scanning}
-            onPress={() => void startExport()}
+            disabled={!tracks.length || exporting || importing || !toolsAvailable}
+            onPress={() => setExportDialogOpen(true)}
           />
         }
       />
@@ -465,118 +732,6 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
           }`}
           {...fileDrop.dropProps}
         >
-          <div className="flex min-w-0 flex-wrap items-end gap-4 pb-2">
-            <ToolHeaderField label={t('audioConvertTool.format')} htmlFor="audio-convert-format">
-              <Select
-                value={format}
-                items={formatItems}
-                onValueChange={(value) => {
-                  if (value) setFormat(value as AudioConvertFormat);
-                }}
-              >
-                <SelectTrigger
-                  id="audio-convert-format"
-                  size="sm"
-                  className="h-7 w-[132px] text-[11px]"
-                  aria-label={t('audioConvertTool.format')}
-                  disabled={exporting}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {formatItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </ToolHeaderField>
-            {lossless ? null : (
-              <ToolHeaderField label={t('audioConvertTool.bitrate')} htmlFor="audio-convert-bitrate">
-                <Select
-                  value={String(bitrate)}
-                  items={bitrateItems}
-                  onValueChange={(value) => {
-                    if (value) setBitrate(Number(value));
-                  }}
-                >
-                  <SelectTrigger
-                    id="audio-convert-bitrate"
-                    size="sm"
-                    className="h-7 w-[116px] text-[11px]"
-                    aria-label={t('audioConvertTool.bitrate')}
-                    disabled={exporting}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {bitrateItems.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </ToolHeaderField>
-            )}
-            <ToolHeaderField label={t('audioConvertTool.sampleRate')} htmlFor="audio-convert-sample-rate">
-              <Select
-                value={sampleRate}
-                items={sampleRateItems}
-                onValueChange={(value) => value && setSampleRate(value)}
-              >
-                <SelectTrigger
-                  id="audio-convert-sample-rate"
-                  size="sm"
-                  className="h-7 w-[124px] text-[11px]"
-                  aria-label={t('audioConvertTool.sampleRate')}
-                  disabled={exporting}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {sampleRateItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </ToolHeaderField>
-            <ToolHeaderField label={t('audioConvertTool.channels')} htmlFor="audio-convert-channels">
-              <Select
-                value={channels}
-                items={channelItems}
-                onValueChange={(value) => value && setChannels(value)}
-              >
-                <SelectTrigger
-                  id="audio-convert-channels"
-                  size="sm"
-                  className="h-7 w-[116px] text-[11px]"
-                  aria-label={t('audioConvertTool.channels')}
-                  disabled={exporting}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {channelItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </ToolHeaderField>
-          </div>
           {toolsReady === false ? (
             <div
               role="alert"
@@ -612,15 +767,15 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                           {t(`audioConvertTool.${row.labelKey}`)}
                         </span>
                       ) : null}
-                      <code
-                        className="min-w-0 flex-1 select-text rounded border border-border/60 bg-background/80 px-2 py-1 font-mono text-[10px] leading-4 text-foreground"
-                      >
+                      <code className="min-w-0 flex-1 select-text rounded border border-border/60 bg-background/80 px-2 py-1 font-mono text-[10px] leading-4 text-foreground">
                         {row.command}
                       </code>
                       <button
                         type="button"
                         onClick={() => void copyInstallCommand(row.command)}
-                        aria-label={t('audioConvertTool.copyInstallCommand', { command: row.command })}
+                        aria-label={t('audioConvertTool.copyInstallCommand', {
+                          command: row.command,
+                        })}
                         title={t('audioConvertTool.copyInstallCommand', { command: row.command })}
                         className="flex size-7 flex-none items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
                       >
@@ -637,7 +792,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
               {frontendError}
             </p>
           ) : null}
-          {sources.length ? (
+          {tracks.length ? (
             <ScrollArea className="min-h-0 flex-1" onViewport={setViewport}>
               <ul
                 className="relative m-0 min-w-0 list-none p-0"
@@ -645,92 +800,137 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                 aria-label={t('audioConvertTool.sources')}
               >
                 {virtualizer.getVirtualItems().map((row) => {
-                  const item = sources[row.index];
-                  if (!item) return null;
-                  const isExpanded = expanded.includes(item.path);
-                  const failureCount = item.result?.failures.length ?? 0;
+                  const track = tracks[row.index];
+                  if (!track) return null;
+                  const override = overrides[track.path] ?? {};
+                  const effective = resolveTrackSettings(track, override, {
+                    format,
+                    bitrate,
+                    sampleRate,
+                    channels,
+                  });
+                  const trackLossless = isLossless(effective.format);
+                  const failures = track.result?.failures ?? [];
+                  const failureLines = failures.map((failure) =>
+                    t('audioConvertTool.failureLine', {
+                      path: failure.relativePath,
+                      reason: failure.reason,
+                    }),
+                  );
+                  const isExpanded = expanded.includes(track.path);
+                  const fieldForTrack = (field: string) =>
+                    t('audioConvertTool.fieldForTrack', {
+                      name: track.name,
+                      field,
+                    });
                   return (
-                    <li
-                      key={item.path}
-                      ref={virtualizer.measureElement}
-                      data-index={row.index}
-                      className={`absolute inset-x-0 top-0 flex min-w-0 flex-col gap-1 rounded-md px-3 py-2 ${
-                        row.index % 2 === 1 ? 'bg-muted/30' : ''
-                      } hover:bg-muted/50`}
-                      style={{ transform: `translateY(${row.start}px)` }}
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        {item.kind === 'folder' ? (
-                          <FolderSimple
-                            className="size-3.5 flex-none text-muted-foreground"
-                            weight="regular"
-                            aria-hidden
-                          />
-                        ) : (
-                          <MusicNotes
-                            className="size-3.5 flex-none text-muted-foreground"
-                            weight="regular"
-                            aria-hidden
-                          />
-                        )}
-                        <span className="min-w-0 flex-1 truncate text-[11px] text-foreground" title={item.path}>
-                          {item.name}
-                        </span>
-                        <span className="flex-none text-[10px] text-muted-foreground">
-                          {sourceStatusLabel(item, t, exporting)}
-                        </span>
-                        {failureCount ? (
-                          <button
-                            type="button"
-                            onClick={() => toggleExpanded(item.path)}
-                            className="-mx-1 -my-1 inline-flex min-h-7 flex-none items-center rounded px-2 text-[10px] text-muted-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
-                            aria-expanded={isExpanded}
-                          >
-                            {t('audioConvertTool.failureDetails', { total: failureCount })}
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          onClick={() => void openFolder(item.path)}
-                          aria-label={t('audioConvertTool.openSourceFolder', {
-                            name: item.name,
-                          })}
-                          title={t('audioConvertTool.openSourceFolder', {
-                            name: item.name,
-                          })}
-                          className="flex size-5 flex-none items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-                        >
-                          <FolderOpen className="size-3" weight="regular" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeSource(item.path)}
-                          aria-label={t('audioConvertTool.removeSource', { name: item.name })}
-                          title={t('audioConvertTool.removeSource', { name: item.name })}
-                          disabled={exporting}
-                          className="flex size-5 flex-none items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
-                        >
-                          <X className="size-3" weight="regular" aria-hidden />
-                        </button>
-                      </div>
-                      {item.kind === 'folder' ? (
-                        <span className="truncate pl-5 text-[10px] text-muted-foreground" title={item.path}>
-                          {item.path}
-                        </span>
-                      ) : null}
-                      {isExpanded && failureCount ? (
-                        <ul className="m-0 list-none p-0 pl-5 text-[10px] leading-4 text-muted-foreground">
-                          {item.result?.failures.map((failure, index) => (
-                            <li key={`${failure.path}-${index}`} className="break-all">
-                              {t('audioConvertTool.failureLine', {
-                                path: failure.path,
-                                reason: failure.reason,
-                              })}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </li>
+                    <AudioTrackRow
+                      key={track.path}
+                      index={row.index}
+                      start={row.start}
+                      measureRef={virtualizer.measureElement}
+                      name={track.name}
+                      relativePath={track.root ? track.relativePath : ''}
+                      path={track.path}
+                      status={statusLabel(track)}
+                      statusTone={
+                        failures.length
+                          ? 'failed'
+                          : track.result?.outputPath && !exporting
+                            ? 'succeeded'
+                            : track.progress || exporting
+                              ? 'progress'
+                              : 'idle'
+                      }
+                      failureLines={failureLines}
+                      failuresExpanded={isExpanded}
+                      onToggleFailures={() => toggleExpanded(track.path)}
+                      onOpenFolder={() => void openFolder(track.root || track.path)}
+                      onRemove={() => removeTrack(track.path)}
+                      removeDisabled={exporting}
+                      removeLabel={t('audioConvertTool.removeSource', { name: track.name })}
+                      failureDetailsLabel={t('audioConvertTool.failureDetails', {
+                        total: failures.length,
+                      })}
+                      openFolderLabel={t('audioConvertTool.openSourceFolder', {
+                        name: track.name,
+                      })}
+                      labels={{
+                        format: t('audioConvertTool.format'),
+                        bitrate: t('audioConvertTool.bitrate'),
+                        sampleRate: t('audioConvertTool.sampleRate'),
+                        channels: t('audioConvertTool.channels'),
+                      }}
+                      fields={{
+                        format: {
+                          value: override.format ?? INHERIT_VALUE,
+                          display: formatLabel(effective.format),
+                          inherited: override.format === undefined,
+                          disabled: exporting,
+                          items: inheritItems.format,
+                          ariaLabel: fieldForTrack(t('audioConvertTool.format')),
+                          onChange: (value) => {
+                            if (value === INHERIT_VALUE) {
+                              removeOverrideField(track.path, 'format');
+                              return;
+                            }
+                            updateOverride(track.path, {
+                              format: value as AudioConvertFormat,
+                            });
+                          },
+                        },
+                        bitrate: {
+                          value:
+                            override.bitrate === undefined
+                              ? INHERIT_VALUE
+                              : String(override.bitrate),
+                          display: trackLossless
+                            ? t('audioConvertTool.notApplicable')
+                            : t('audioConvertTool.bitrateValue', { value: effective.bitrate }),
+                          inherited: override.bitrate === undefined,
+                          disabled: exporting || trackLossless,
+                          items: inheritItems.bitrate,
+                          ariaLabel: fieldForTrack(t('audioConvertTool.bitrate')),
+                          onChange: (value) => {
+                            if (value === INHERIT_VALUE) {
+                              removeOverrideField(track.path, 'bitrate');
+                              return;
+                            }
+                            updateOverride(track.path, { bitrate: Number(value) });
+                          },
+                        },
+                        sampleRate: {
+                          value: override.sampleRate ?? INHERIT_VALUE,
+                          display: sampleRateLabel(effective.sampleRate),
+                          inherited: override.sampleRate === undefined,
+                          disabled: exporting,
+                          items: inheritItems.sampleRate,
+                          ariaLabel: fieldForTrack(t('audioConvertTool.sampleRate')),
+                          onChange: (value) => {
+                            if (value === INHERIT_VALUE) {
+                              removeOverrideField(track.path, 'sampleRate');
+                              return;
+                            }
+                            updateOverride(track.path, { sampleRate: value });
+                          },
+                        },
+                        channels: {
+                          value: override.channels ?? INHERIT_VALUE,
+                          display: channelsLabel(effective.channels),
+                          inherited: override.channels === undefined,
+                          disabled: exporting,
+                          items: inheritItems.channels,
+                          ariaLabel: fieldForTrack(t('audioConvertTool.channels')),
+                          onChange: (value) => {
+                            if (value === INHERIT_VALUE) {
+                              removeOverrideField(track.path, 'channels');
+                              return;
+                            }
+                            updateOverride(track.path, { channels: value });
+                          },
+                        },
+                      }}
+                    />
                   );
                 })}
               </ul>
@@ -748,22 +948,14 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       <ToolLayoutFooter>
         <div className="flex items-center justify-between gap-3 pt-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
-            {sources.length ? <span>{t('common.itemCount', { total: sources.length })}</span> : null}
-            {stats.files || stats.folders ? (
-              <span>
-                {t('audioConvertTool.sourceSummary', {
-                  files: stats.files,
-                  folders: stats.folders,
-                })}
-              </span>
+            {tracks.length ? (
+              <span>{t('audioConvertTool.audioCount', { total: tracks.length })}</span>
             ) : null}
-            {stats.scanning ? (
+            {importing ? (
               <span className="inline-flex items-center gap-1">
                 <SpinnerGap className="size-3 animate-spin" weight="regular" aria-hidden />
                 {t('audioConvertTool.scanning')}
               </span>
-            ) : stats.totalAudio ? (
-              <span>{t('audioConvertTool.audioCount', { total: stats.totalAudio })}</span>
             ) : null}
             {canceled ? <span>{t('audioConvertTool.canceledHint')}</span> : null}
           </div>
@@ -786,34 +978,18 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
           </div>
         </div>
       </ToolLayoutFooter>
+
+      <AudioExportDialog
+        open={exportDialogOpen}
+        onOpenChange={setExportDialogOpen}
+        outputDir={exportTargetDir}
+        recentDirs={recentDirs}
+        keepStructure={keepStructure}
+        onKeepStructureChange={setKeepStructure}
+        onSelectOutputDir={setExportTargetDir}
+        onChooseFolder={() => void pickOutputDir()}
+        onConfirm={() => void startExport()}
+      />
     </ToolLayout>
   );
-}
-
-function sourceStatusLabel(item: SourceItem, t: TFunction, exporting: boolean) {
-  if (item.result && !exporting) {
-    if (item.result.skipped && !item.result.succeeded && !item.result.failed) {
-      return t('audioConvertTool.emptyFolderNote');
-    }
-    const parts = [t('audioConvertTool.resultSucceeded', { total: item.result.succeeded })];
-    if (item.result.failed) parts.push(t('audioConvertTool.resultFailed', { total: item.result.failed }));
-    if (item.result.renamed) parts.push(t('audioConvertTool.resultRenamed', { total: item.result.renamed }));
-    return parts.join(' · ');
-  }
-  const progress = item.progress;
-  if (progress && progress.total > 0) {
-    return t('audioConvertTool.progress', progress);
-  }
-  switch (item.status) {
-    case 'scanning':
-      return t('audioConvertTool.scanning');
-    case 'ready':
-      return t('audioConvertTool.audioCount', { total: item.count });
-    case 'empty':
-      return t('audioConvertTool.noAudio');
-    case 'unavailable':
-      return t('audioConvertTool.unavailable');
-    default:
-      return item.detail ?? t('audioConvertTool.scanFailed');
-  }
 }

@@ -3,74 +3,59 @@ import { Events } from '@wailsio/runtime';
 import {
   CancelExport,
   ConvertExport,
-  CountAudiosInFolder,
-  CountAudiosInPath,
+  ListAudios,
   OpenConvertFolder,
-  ProbeInputKind,
   ProbeTools,
 } from '../../bindings/tinkerkit/audioconvertservice';
-import type { AudioExportResult } from '../../bindings/tinkerkit/models';
+import type {
+  AudioExportFailure,
+  AudioExportItemResult,
+  AudioExportResult,
+  AudioSourceFile,
+} from '../../bindings/tinkerkit/models';
 
 export const AUDIO_CONVERT_PROGRESS_EVENT = 'audio-convert:progress';
 
 export type AudioConvertFormat =
-  | 'mp3'
-  | 'm4a'
-  | 'wav'
-  | 'flac'
-  | 'ogg'
-  | 'opus'
-  | 'aiff'
-  | 'alac'
-  | 'ac3'
-  | 'wma';
-
-export type AudioConvertSourceKind = 'file' | 'folder';
-
-export type AudioConvertScanStatus = 'scanning' | 'ready' | 'empty' | 'unavailable' | 'failed';
-
-export type AudioConvertScanResult = {
-  path: string;
-  kind: AudioConvertSourceKind;
-  status: AudioConvertScanStatus;
-  count: number;
-  detail?: string;
-};
+  'mp3' | 'm4a' | 'wav' | 'flac' | 'ogg' | 'opus' | 'aiff' | 'alac' | 'ac3' | 'wma';
 
 export type AudioConvertToolsStatus = {
   ffmpeg: boolean;
   ffprobe: boolean;
 };
 
-export type AudioConvertExportRequest = {
-  runID: string;
-  items: { type: AudioConvertSourceKind; path: string }[];
-  outputDir: string;
+// 列表单位是单个音频文件，导入文件夹时由 ListAudios 展开。
+export type AudioConvertTrack = {
+  path: string;
+  root: string;
+  relativePath: string;
+  name: string;
+};
+
+// 逐条导出的最终参数；继承已在配置层解析完成。
+export type AudioConvertExportItem = {
+  path: string;
+  root: string;
   format: AudioConvertFormat;
   bitrateKbps: number;
   sampleRate: number;
   channels: number;
 };
 
-export type AudioConvertExportFailure = {
-  relativePath: string;
-  reason: string;
-};
-
-export type AudioConvertExportFile = {
-  relativePath: string;
-  outputPath: string;
-  renamed: boolean;
+export type AudioConvertExportRequest = {
+  runID: string;
+  items: AudioConvertExportItem[];
+  outputDir: string;
+  keepStructure: boolean;
 };
 
 export type AudioConvertItemResult = {
   path: string;
   total: number;
   processed: number;
-  outputDir?: string;
+  outputPath?: string;
   renamed: boolean;
-  files: AudioConvertExportFile[];
-  failures: AudioConvertExportFailure[];
+  failures: AudioExportFailure[];
 };
 
 export type AudioConvertExportResult = {
@@ -87,25 +72,36 @@ export type AudioConvertProgress = {
 
 export type AudioConvertBackend = {
   probeTools: () => Promise<AudioConvertToolsStatus>;
-  countInPath: (path: string) => Promise<number>;
-  countInFolder: (path: string) => Promise<number>;
+  listAudios: (path: string) => Promise<AudioConvertTrack[]>;
   convertExport: (request: AudioConvertExportRequest) => Promise<AudioConvertExportResult>;
   cancelExport: (runID: string) => Promise<void>;
   openFolder: (path: string) => Promise<void>;
 };
 
+function normalizeTrack(item: AudioSourceFile): AudioConvertTrack {
+  return {
+    path: item.path,
+    root: item.root,
+    relativePath: item.relativePath,
+    name: item.name,
+  };
+}
+
+function normalizeItemResult(item: AudioExportItemResult): AudioConvertItemResult {
+  return {
+    path: item.path,
+    total: item.total,
+    processed: item.processed,
+    outputPath: item.outputPath,
+    renamed: item.renamed,
+    failures: item.failures ?? [],
+  };
+}
+
 function normalizeExportResult(result: AudioExportResult): AudioConvertExportResult {
   return {
     cancelled: result.cancelled,
-    items: (result.items ?? []).map((item) => ({
-      path: item.path,
-      total: item.total,
-      processed: item.processed,
-      outputDir: item.outputDir,
-      renamed: item.renamed,
-      files: item.files ?? [],
-      failures: item.failures ?? [],
-    })),
+    items: (result.items ?? []).map(normalizeItemResult),
   };
 }
 
@@ -114,21 +110,17 @@ const backend: AudioConvertBackend = {
     const status = await ProbeTools();
     return { ffmpeg: status.ffmpeg, ffprobe: status.ffprobe };
   },
-  countInPath: (path) => CountAudiosInPath(path),
-  countInFolder: (path) => CountAudiosInFolder(path),
+  listAudios: async (path) => {
+    const items = await ListAudios(path);
+    return (items ?? []).map(normalizeTrack);
+  },
   convertExport: async (request) =>
     normalizeExportResult(
       await ConvertExport({
         runID: request.runID,
-        items: request.items.map((item) => ({
-          type: item.type,
-          path: item.path,
-        })),
+        items: request.items,
         outputDir: request.outputDir,
-        format: request.format,
-        bitrateKbps: request.bitrateKbps,
-        sampleRate: request.sampleRate,
-        channels: request.channels,
+        keepStructure: request.keepStructure,
       }),
     ),
   cancelExport: (runID) => CancelExport(runID),
@@ -139,41 +131,6 @@ export function getAudioConvertBackend(): Promise<AudioConvertBackend> {
   return Promise.resolve(backend);
 }
 
-export async function scanAudioSource(
-  audioBackend: AudioConvertBackend,
-  path: string,
-  kind: AudioConvertSourceKind,
-): Promise<AudioConvertScanResult> {
-  try {
-    const resolvedKind = (await ProbeInputKind(path)) as AudioConvertSourceKind;
-    let count: number;
-    if (resolvedKind === 'folder') {
-      count = await audioBackend.countInFolder(path);
-    } else {
-      count = await audioBackend.countInPath(path);
-    }
-    const status: AudioConvertScanStatus = count === 0 ? 'empty' : 'ready';
-    return { path, kind: resolvedKind, status, count };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const status: AudioConvertScanStatus = message.includes('toolsMissing') ? 'unavailable' : 'failed';
-    return {
-      path,
-      kind,
-      status,
-      count: 0,
-      detail: message,
-    };
-  }
-}
-
-export function scanAudioSources(
-  audioBackend: AudioConvertBackend,
-  paths: { path: string; kind: AudioConvertSourceKind }[],
-): Promise<AudioConvertScanResult[]> {
-  return Promise.all(paths.map(({ path, kind }) => scanAudioSource(audioBackend, path, kind)));
-}
-
 export function listenAudioConvertProgress(
   handler: (progress: AudioConvertProgress) => void,
 ): () => void {
@@ -182,20 +139,4 @@ export function listenAudioConvertProgress(
     if (!data?.runID) return;
     handler(data);
   });
-}
-
-export function summarizeItemResult(item: AudioConvertItemResult) {
-  const renamed =
-    (item.renamed ? 1 : 0) +
-    item.files.filter((file) => file.renamed).length;
-  return {
-    succeeded: item.files.length,
-    failed: item.failures.length,
-    skipped: item.total === 0 && !item.outputDir && !item.files.length && !item.failures.length ? 1 : 0,
-    renamed,
-    failures: item.failures.map((failure) => ({
-      path: failure.relativePath,
-      reason: failure.reason,
-    })),
-  };
 }
