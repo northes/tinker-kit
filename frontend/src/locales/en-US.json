@@ -2235,6 +2235,7 @@
       "bitrateInvalid": "Unsupported bitrate {{bitrate}} kbps",
       "sampleRateInvalid": "Unsupported sample rate {{sampleRate}} Hz",
       "channelsInvalid": "Unsupported channel count {{channels}}",
+      "volumeInvalid": "Volume must be between 0% and 200% (got {{volume}}%)",
       "outputDirInvalid": "Invalid export directory: {{detail}}",
       "outputPrepareFailed": "Could not create export folder or file: {{detail}}",
       "outputWriteFailed": "Failed to write export file: {{detail}}",

@@ -2235,6 +2235,7 @@
       "bitrateInvalid": "不支持的比特率 {{bitrate}} kbps",
       "sampleRateInvalid": "不支持的采样率 {{sampleRate}} Hz",
       "channelsInvalid": "不支持的声道数 {{channels}}",
+      "volumeInvalid": "音量必须在 0%–200% 之间（当前 {{volume}}%）",
       "outputDirInvalid": "导出目录无效：{{detail}}",
       "outputPrepareFailed": "无法创建导出目录或文件：{{detail}}",
       "outputWriteFailed": "写入导出文件失败：{{detail}}",
