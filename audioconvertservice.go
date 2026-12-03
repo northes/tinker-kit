@@ -30,6 +30,7 @@ type AudioExportItem struct {
 	BitrateKbps int    `json:"bitrateKbps"` // 无损格式传 0
 	SampleRate  int    `json:"sampleRate"`  // 0 表示跟随源
 	Channels    int    `json:"channels"`    // 0 表示跟随源
+	Volume      *int   `json:"volume"`      // 百分比：100 为原始音量，0 为静音；nil 按 100 处理
 }
 
 type AudioExportRequest struct {

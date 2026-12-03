@@ -298,6 +298,9 @@ func TestConvertExportRejectsInvalidRequests(t *testing.T) {
 	if _, err := service.ConvertExport(context.Background(), AudioExportRequest{Items: []AudioExportItem{{Path: "/nope", Format: "wav", BitrateKbps: 192}}, OutputDir: output}); localizedErrorKey(err) != "errors.audio.bitrateInvalid" {
 		t.Fatalf("lossless bitrate error = %v", err)
 	}
+	if _, err := service.ConvertExport(context.Background(), AudioExportRequest{Items: []AudioExportItem{{Path: "/nope", Format: "mp3", Volume: audioVolumePtr(250)}}, OutputDir: output}); localizedErrorKey(err) != "errors.audio.volumeInvalid" {
+		t.Fatalf("volume out of range error = %v", err)
+	}
 	if _, err := service.ConvertExport(context.Background(), AudioExportRequest{Items: []AudioExportItem{audioItem("/nope", "", "mp3")}, OutputDir: filepath.Join(output, "missing")}); localizedErrorKey(err) != "errors.audio.outputDirInvalid" {
 		t.Fatalf("missing output dir error = %v", err)
 	}

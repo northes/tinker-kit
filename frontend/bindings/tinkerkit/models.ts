@@ -35,6 +35,11 @@ export interface AudioExportItem {
      * 0 表示跟随源
      */
     "channels": number;
+
+    /**
+     * 百分比：100 为原始音量，0 为静音；nil 按 100 处理
+     */
+    "volume": number | null;
 }
 
 /**

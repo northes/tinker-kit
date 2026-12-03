@@ -117,6 +117,11 @@ func TestAudioExportRequestValidate(t *testing.T) {
 		{name: "lossless bitrate must be zero", item: AudioExportItem{Path: "a.mp3", Format: "wav", BitrateKbps: 192}, wantErrKey: "errors.audio.bitrateInvalid"},
 		{name: "unsupported sample rate", item: AudioExportItem{Path: "a.mp3", Format: "mp3", SampleRate: 8000}, wantErrKey: "errors.audio.sampleRateInvalid"},
 		{name: "too many channels", item: AudioExportItem{Path: "a.mp3", Format: "mp3", Channels: 3}, wantErrKey: "errors.audio.channelsInvalid"},
+		{name: "volume omitted follows original", item: AudioExportItem{Path: "a.mp3", Format: "mp3"}, wantBit: 192, wantFormat: audioFormats["mp3"]},
+		{name: "volume silent", item: AudioExportItem{Path: "a.mp3", Format: "mp3", Volume: audioVolumePtr(0)}, wantBit: 192, wantFormat: audioFormats["mp3"]},
+		{name: "volume full scale", item: AudioExportItem{Path: "a.mp3", Format: "flac", Volume: audioVolumePtr(200)}, wantBit: 0, wantFormat: audioFormats["flac"]},
+		{name: "volume below range", item: AudioExportItem{Path: "a.mp3", Format: "mp3", Volume: audioVolumePtr(-1)}, wantErrKey: "errors.audio.volumeInvalid"},
+		{name: "volume above range", item: AudioExportItem{Path: "a.mp3", Format: "mp3", Volume: audioVolumePtr(201)}, wantErrKey: "errors.audio.volumeInvalid"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -176,6 +181,47 @@ func TestAudioFFmpegArgs(t *testing.T) {
 	}
 	assertAudioArgs(t, follow, "-vbr", "off")
 }
+
+func TestAudioFFmpegArgsVolume(t *testing.T) {
+	original := audioFFmpegArgs("/in/a.wav", "/out/a.flac", AudioExportItem{Format: "flac"}, audioFormats["flac"])
+	explicit := audioFFmpegArgs("/in/a.wav", "/out/a.flac", AudioExportItem{Format: "flac", Volume: audioVolumePtr(100)}, audioFormats["flac"])
+	if strings.Join(original, "\x00") != strings.Join(explicit, "\x00") {
+		t.Fatalf("volume 100 must keep args unchanged: %v vs %v", original, explicit)
+	}
+	if slices.Contains(original, "-af") {
+		t.Fatalf("volume 100 must not add -af: %v", original)
+	}
+
+	cases := []struct {
+		name   string
+		volume int
+		want   string
+	}{
+		{name: "silent", volume: 0, want: "volume=0"},
+		{name: "five percent", volume: 5, want: "volume=0.05"},
+		{name: "one and a half", volume: 150, want: "volume=1.5"},
+		{name: "double", volume: 200, want: "volume=2"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			item := AudioExportItem{Format: "mp3", BitrateKbps: 256, SampleRate: 44100, Channels: 2, Volume: audioVolumePtr(testCase.volume)}
+			args := audioFFmpegArgs("/in/a.flac", "/out/a.mp3", item, audioFormats["mp3"])
+			assertAudioArgs(t, args, "-af", testCase.want)
+			if args[len(args)-1] != "/out/a.mp3" {
+				t.Fatalf("output must stay last: %v", args)
+			}
+			if !slices.Contains(args, "-af") || slices.Index(args, "-af") < slices.Index(args, "-ac") {
+				t.Fatalf("-af must follow the other output params: %v", args)
+			}
+		})
+	}
+
+	lossless := audioFFmpegArgs("/in/a.flac", "/out/a.wav", AudioExportItem{Format: "wav", Volume: audioVolumePtr(150)}, audioFormats["wav"])
+	assertAudioArgs(t, lossless, "-af", "volume=1.5")
+}
+
+// audioVolumePtr 构造音量字段，nil 与显式 100 语义不同但效果一致。
+func audioVolumePtr(volume int) *int { return &volume }
 
 func assertAudioArgs(t *testing.T, args []string, flag, value string) {
 	t.Helper()

@@ -18,6 +18,9 @@ type audioFormat struct {
 
 const maxAudioPathAttempts = 10000
 
+// audioVolumeDefault 是未指定音量时的生效百分比，即保持原始音量。
+const audioVolumeDefault = 100
+
 var audioFormats = map[string]audioFormat{
 	"mp3":  {ext: ".mp3", codec: "libmp3lame"},
 	"m4a":  {ext: ".m4a", codec: "aac"},
@@ -69,7 +72,18 @@ func (item *AudioExportItem) validate() (audioFormat, error) {
 	if item.Channels < 0 || item.Channels > 2 {
 		return audioFormat{}, userErrorParams("errors.audio.channelsInvalid", map[string]any{"channels": item.Channels})
 	}
+	if volume := item.volumePercent(); volume < 0 || volume > 200 {
+		return audioFormat{}, userErrorParams("errors.audio.volumeInvalid", map[string]any{"volume": volume})
+	}
 	return format, nil
+}
+
+// volumePercent 返回生效音量百分比；未指定时按原始音量处理。
+func (item *AudioExportItem) volumePercent() int {
+	if item.Volume == nil {
+		return audioVolumeDefault
+	}
+	return *item.Volume
 }
 
 func audioFFmpegArgs(input, output string, item AudioExportItem, format audioFormat) []string {
@@ -90,6 +104,10 @@ func audioFFmpegArgs(input, output string, item AudioExportItem, format audioFor
 	}
 	if item.Channels != 0 {
 		args = append(args, "-ac", strconv.Itoa(item.Channels))
+	}
+	// 音量只在偏离原始音量时追加；factor 取最短十进制表示，避免出现 1.500000。
+	if volume := item.volumePercent(); volume != audioVolumeDefault {
+		args = append(args, "-af", "volume="+strconv.FormatFloat(float64(volume)/100, 'f', -1, 64))
 	}
 	return append(args, output)
 }
