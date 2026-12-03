@@ -2,10 +2,13 @@ import { Events } from '@wailsio/runtime';
 
 import {
   CancelExport,
+  ChooseDirectory,
   ConvertExport,
   ListAudios,
   OpenConvertFolder,
+  PreparePreview,
   ProbeTools,
+  ReleasePreviews,
 } from '../../bindings/tinkerkit/audioconvertservice';
 import type {
   AudioExportFailure,
@@ -72,12 +75,34 @@ export type AudioConvertProgress = {
   total: number;
 };
 
+export type AudioPreviewMode = 'source' | 'adjusted';
+
+// 试听请求；bitrateKbps、sampleRate、channels 传 0 表示该格式不适用或跟随源文件。
+export type AudioPreviewRequest = {
+  path: string;
+  mode: AudioPreviewMode;
+  format: AudioConvertFormat;
+  bitrateKbps: number;
+  sampleRate: number;
+  channels: number;
+};
+
+export type AudioPreview = {
+  // 同源相对路径，形如 /audio-preview/<token>。
+  url: string;
+  cached: boolean;
+};
+
 export type AudioConvertBackend = {
   probeTools: () => Promise<AudioConvertToolsStatus>;
   listAudios: (path: string) => Promise<AudioConvertTrack[]>;
   convertExport: (request: AudioConvertExportRequest) => Promise<AudioConvertExportResult>;
   cancelExport: (runID: string) => Promise<void>;
   openFolder: (path: string) => Promise<void>;
+  // 取消返回空串，不算失败。
+  chooseDirectory: () => Promise<string>;
+  preparePreview: (request: AudioPreviewRequest) => Promise<AudioPreview>;
+  releasePreviews: () => Promise<void>;
 };
 
 function normalizeTrack(item: AudioSourceFile): AudioConvertTrack {
@@ -127,6 +152,21 @@ const backend: AudioConvertBackend = {
     ),
   cancelExport: (runID) => CancelExport(runID),
   openFolder: (path) => OpenConvertFolder(path),
+  chooseDirectory: async () => (await ChooseDirectory()) ?? '',
+  preparePreview: async (request) => {
+    const preview = await PreparePreview({
+      path: request.path,
+      mode: request.mode,
+      format: request.format,
+      bitrateKbps: request.bitrateKbps,
+      sampleRate: request.sampleRate,
+      channels: request.channels,
+    });
+    return { url: preview.url, cached: preview.cached };
+  },
+  releasePreviews: async () => {
+    await ReleasePreviews();
+  },
 };
 
 export function getAudioConvertBackend(): Promise<AudioConvertBackend> {

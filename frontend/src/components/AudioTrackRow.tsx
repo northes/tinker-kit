@@ -1,12 +1,18 @@
 import {
   ArrowCounterClockwise,
+  CaretRight,
   FolderOpen,
   MusicNotes,
+  Pause,
+  Play,
+  SpinnerGap,
   Trash,
   WarningCircle,
 } from '@phosphor-icons/react';
 import { useId } from 'react';
 
+import type { AudioPreviewMode } from '../lib/audioPreview';
+import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from './ui/popover';
 import { Slider } from './ui/slider';
@@ -60,6 +66,24 @@ export type TrackFieldControl = {
   onChange: (value: string) => void;
 };
 
+export type TrackPreviewControl = {
+  // 当前（或最近一次）试听的目标；准备中也会填好。
+  mode: AudioPreviewMode | null;
+  playing: boolean;
+  preparing: boolean;
+  // 0–1。
+  progress: number;
+  labels: {
+    playSource: string;
+    playAdjusted: string;
+    pauseSource: string;
+    pauseAdjusted: string;
+    preparingSource: string;
+    preparingAdjusted: string;
+  };
+  onToggle: (mode: AudioPreviewMode) => void;
+};
+
 export type AudioTrackRowProps = {
   index: number;
   start: number;
@@ -92,6 +116,15 @@ export type AudioTrackRowProps = {
     channels: TrackFieldControl;
   };
   volume: TrackVolumeControl;
+  preview: TrackPreviewControl;
+  // 参数区默认折叠，仅存在组件状态里。
+  expanded: boolean;
+  onToggleExpanded: () => void;
+  expandLabel: string;
+  collapseLabel: string;
+  // 已单独覆盖的字段数；0 表示全部继承，不显示徽标。
+  changedFields: number;
+  changedFieldsLabel: string;
 };
 
 const STATUS_TONE_CLASS: Record<AudioTrackRowProps['statusTone'], string> = {
@@ -100,6 +133,16 @@ const STATUS_TONE_CLASS: Record<AudioTrackRowProps['statusTone'], string> = {
   succeeded: 'text-emerald-600 dark:text-emerald-400',
   failed: 'text-destructive',
 };
+
+// 行点击是展开/收起的便捷方式；行内的按钮、输入与滑块有自己的动作，不参与折叠。
+function isInteractiveTarget(target: EventTarget | null) {
+  return (
+    target instanceof Element &&
+    !!target.closest(
+      'button, a, input, select, textarea, [role="slider"], [role="checkbox"], [role="menuitem"], [data-row-toggle="ignore"]',
+    )
+  );
+}
 
 function TrackFieldSelect({
   id,
@@ -183,9 +226,7 @@ export function AudioVolumeField({
           {/* 覆盖状态用圆点标记，与四个下拉保持同一套继承语言；全局音量不显示圆点。 */}
           {/* 槽位始终存在，避免覆盖状态切换时文字横向跳动。 */}
           <span className="flex w-1.5 flex-none justify-center" aria-hidden="true">
-            <span
-              className={`size-1.5 rounded-full bg-primary ${overridden ? '' : 'invisible'}`}
-            />
+            <span className={`size-1.5 rounded-full bg-primary ${overridden ? '' : 'invisible'}`} />
           </span>
           <span className={control.inherited ? 'text-muted-foreground' : 'text-foreground'}>
             {control.display}
@@ -239,6 +280,55 @@ export function AudioVolumeField({
   );
 }
 
+// 两枚试听按钮：同一时刻只有一个目标在播放或准备，按钮形状与可访问名随之切换。
+function PreviewButton({
+  mode,
+  preview,
+}: {
+  mode: AudioPreviewMode;
+  preview: TrackPreviewControl;
+}) {
+  const source = mode === 'source';
+  const active = preview.mode === mode;
+  const preparing = active && preview.preparing;
+  const playing = active && preview.playing;
+  const label = preparing
+    ? source
+      ? preview.labels.preparingSource
+      : preview.labels.preparingAdjusted
+    : playing
+      ? source
+        ? preview.labels.pauseSource
+        : preview.labels.pauseAdjusted
+      : source
+        ? preview.labels.playSource
+        : preview.labels.playAdjusted;
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      className="flex-none text-muted-foreground/70 hover:text-foreground"
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        // 按钮只负责试听，不触发整行的展开/收起。
+        event.stopPropagation();
+        preview.onToggle(mode);
+      }}
+    >
+      {preparing ? (
+        <SpinnerGap className="animate-spin" aria-hidden="true" />
+      ) : playing ? (
+        <Pause aria-hidden="true" />
+      ) : (
+        <Play aria-hidden="true" />
+      )}
+    </Button>
+  );
+}
+
 export function AudioTrackRow({
   index,
   start,
@@ -260,34 +350,60 @@ export function AudioTrackRow({
   labels,
   fields,
   volume,
+  preview,
+  expanded,
+  onToggleExpanded,
+  expandLabel,
+  collapseLabel,
+  changedFields,
+  changedFieldsLabel,
 }: AudioTrackRowProps) {
   const fieldId = useId();
+  const paramsId = `${fieldId}-params`;
+  const showProgress = preview.mode !== null && (preview.playing || preview.progress > 0);
 
   return (
     <li
       ref={measureRef}
       data-index={index}
-      className={`absolute inset-x-0 top-0 flex min-w-0 flex-col gap-1.5 rounded-md px-3 py-2 transition-colors hover:bg-muted/50 ${
+      className={`absolute inset-x-0 top-0 flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-md px-3 py-2 transition-colors hover:bg-muted/50 ${
         index % 2 === 1 ? 'bg-muted/30' : ''
       }`}
       style={{ transform: `translateY(${start}px)` }}
       data-audio-path={path}
+      onClick={(event) => {
+        if (isInteractiveTarget(event.target)) return;
+        onToggleExpanded();
+      }}
     >
       <div className="flex min-w-0 items-center gap-2">
         <MusicNotes className="size-3.5 flex-none text-muted-foreground" aria-hidden="true" />
-        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="min-w-0 truncate text-[11px] font-medium text-foreground" title={path}>
             {name}
           </span>
+          <div className="flex flex-none items-center gap-0.5">
+            <PreviewButton mode="source" preview={preview} />
+            <PreviewButton mode="adjusted" preview={preview} />
+          </div>
           {relativePath ? (
             <span
-              className="min-w-0 truncate text-[10px] text-muted-foreground"
+              className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground"
               title={relativePath}
             >
               {relativePath}
             </span>
           ) : null}
         </div>
+        {changedFields > 0 ? (
+          <Badge
+            variant="outline"
+            className="h-4 flex-none px-1.5 text-[10px] font-normal tabular-nums text-muted-foreground"
+            title={changedFieldsLabel}
+          >
+            {changedFieldsLabel}
+          </Badge>
+        ) : null}
         <span
           className={`flex-none text-[10px] tabular-nums ${STATUS_TONE_CLASS[statusTone]}`}
           title={status}
@@ -331,9 +447,41 @@ export function AudioTrackRow({
         >
           <Trash aria-hidden="true" />
         </Button>
+        {/* 键盘可达的折叠开关；整行点击是附加便捷方式。 */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          className="flex-none text-muted-foreground/60 hover:text-foreground"
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleExpanded();
+          }}
+          aria-label={expanded ? collapseLabel : expandLabel}
+          aria-expanded={expanded}
+          aria-controls={paramsId}
+          title={expanded ? collapseLabel : expandLabel}
+        >
+          <CaretRight
+            className={`transition-transform duration-150 ${expanded ? 'rotate-90' : ''}`}
+            aria-hidden="true"
+          />
+        </Button>
       </div>
 
-      <div className="flex min-w-0 flex-wrap items-end gap-2 pl-[22px]">
+      {showProgress ? (
+        <div className="ml-[22px] h-0.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+          <div
+            className="h-full rounded-full bg-primary transition-[width] duration-150 ease-out"
+            style={{ width: `${Math.min(Math.max(preview.progress, 0), 1) * 100}%` }}
+          />
+        </div>
+      ) : null}
+
+      <div
+        id={paramsId}
+        className={`${expanded ? 'flex' : 'hidden'} min-w-0 flex-wrap items-end gap-2 pl-[22px]`}
+      >
         <TrackFieldSelect id={`${fieldId}-format`} label={labels.format} control={fields.format} />
         <TrackFieldSelect
           id={`${fieldId}-bitrate`}
@@ -355,8 +503,8 @@ export function AudioTrackRow({
 
       {failureLines.length && failuresExpanded ? (
         <ul className="m-0 grid list-none gap-0.5 pl-[22px] text-[10px] text-destructive">
-          {failureLines.map((line, index) => (
-            <li key={`${index}-${line}`} className="break-all">
+          {failureLines.map((line, lineIndex) => (
+            <li key={`${lineIndex}-${line}`} className="break-all">
               {line}
             </li>
           ))}

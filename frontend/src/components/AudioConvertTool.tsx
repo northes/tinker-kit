@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Dialogs } from '@wailsio/runtime';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Copy,
@@ -22,6 +21,7 @@ import {
   getAudioConvertBackend,
   listenAudioConvertProgress,
 } from '../lib/audioConvertBackend';
+import { useAudioPreview } from '../lib/audioPreview';
 import { hostOS } from '../app/window-appearance';
 import { AudioExportDialog } from './AudioExportDialog';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -232,6 +232,40 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
 
   tracksRef.current = tracks;
 
+  const showPreviewError = useCallback(
+    (error?: unknown) => {
+      toast.add({
+        // 后端已带 i18n key；<audio> 自身失败没有错误体，用通用文案兼容。
+        title: formatBackendError(error) || t('audioConvertTool.previewFailed'),
+        type: 'error',
+      });
+    },
+    [t],
+  );
+  const preview = useAudioPreview(showPreviewError);
+  const { setVolume: setPreviewVolume, stop: stopPreview, toggle: togglePreview } = preview;
+  const previewPathRef = useRef('');
+  previewPathRef.current = preview.state.path;
+
+  // 播放中的音量取该行当前生效值：拖全局或行内滑块都立即作用到同一个增益节点。
+  const previewVolume = overrides[preview.state.path]?.volume ?? volume;
+  useEffect(() => {
+    setPreviewVolume(previewVolume);
+  }, [previewVolume, setPreviewVolume]);
+
+  // 标签保持常驻挂载，卸载不会随切换发生；失去焦点时就停播并清掉本次试听临时文件。
+  const wasActiveRef = useRef(active);
+  useEffect(() => {
+    const wasActive = wasActiveRef.current;
+    wasActiveRef.current = active;
+    // 只处理从激活到失焦的切换，避免挂载时就清掉别的标签正在用的试听文件。
+    if (!wasActive || active) return;
+    stopPreview();
+    void getAudioConvertBackend()
+      .then((backend) => backend.releasePreviews())
+      .catch(() => {});
+  }, [active, stopPreview]);
+
   const lossless = isLossless(format);
   const toolsAvailable = toolsReady === true;
   const ffmpegInstallRows = useMemo(() => getFfmpegInstallRows(), []);
@@ -349,23 +383,28 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     [t],
   );
 
-  const removeTrack = useCallback((path: string) => {
-    setTracks((current) => current.filter((track) => track.path !== path));
-    setOverrides((current) => {
-      if (!(path in current)) return current;
-      const next = { ...current };
-      delete next[path];
-      return next;
-    });
-    setExpanded((current) => current.filter((item) => item !== path));
-  }, []);
+  const removeTrack = useCallback(
+    (path: string) => {
+      setTracks((current) => current.filter((track) => track.path !== path));
+      setOverrides((current) => {
+        if (!(path in current)) return current;
+        const next = { ...current };
+        delete next[path];
+        return next;
+      });
+      setExpanded((current) => current.filter((item) => item !== path));
+      if (previewPathRef.current === path) stopPreview();
+    },
+    [stopPreview],
+  );
 
   const clearTracks = useCallback(() => {
     setTracks([]);
     setOverrides({});
     setExpanded([]);
     setCanceled(false);
-  }, []);
+    stopPreview();
+  }, [stopPreview]);
 
   useEffect(() => {
     return listenAudioConvertProgress((progress) => {
@@ -390,28 +429,26 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     );
   }, []);
 
-  const chooseOutputDir = useCallback(async () => {
-    try {
-      const result = await Dialogs.OpenFile({
-        Title: t('audioConvertTool.selectFolderTitle'),
-        CanChooseFiles: false,
-        CanChooseDirectories: true,
-        CanCreateDirectories: true,
-      } as Parameters<typeof Dialogs.OpenFile>[0]);
-      const path = Array.isArray(result) ? result[0] : result;
-      return path || '';
-    } catch (error) {
-      setFrontendError(formatBackendError(error));
-      return '';
-    }
-  }, [t]);
-
+  // 目录选择交给 Go 侧的非模态系统面板；放在渲染进程会变成窗口 sheet，在这条路径上会静默失败。
   const pickOutputDir = useCallback(async () => {
-    const outputDir = await chooseOutputDir();
-    if (!outputDir) return;
-    setExportTargetDir(outputDir);
-    rememberOutputDir(outputDir);
-  }, [chooseOutputDir, rememberOutputDir]);
+    try {
+      const backend = await getAudioConvertBackend();
+      const picked = (await backend.chooseDirectory()).trim();
+      // 空串表示用户取消：弹窗保持原状，只给一条中性提示。
+      if (!picked) {
+        toast.add({ title: t('audioConvertTool.folderSelectionCanceled') });
+        return;
+      }
+      setExportTargetDir(picked);
+      rememberOutputDir(picked);
+    } catch (error) {
+      toast.add({
+        title: t('audioConvertTool.folderPickFailed'),
+        description: formatBackendError(error),
+        type: 'error',
+      });
+    }
+  }, [rememberOutputDir, t]);
 
   const startExport = useCallback(async () => {
     if (!tracks.length || exporting || !toolsAvailable || !exportTargetDir.trim()) return;
@@ -536,8 +573,12 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   const virtualizer = useVirtualizer({
     count: tracks.length,
     getScrollElement: () => viewport,
-    // 两行：标题行 + 参数行；实际高度仍由 measureElement 测量。
-    estimateSize: () => 76,
+    // 折叠时只有标题行（约 40），展开后还有参数行（约 96）；实际高度仍由 measureElement 测量。
+    estimateSize: (index) => {
+      const track = tracks[index];
+      return track && expanded.includes(track.path) ? 96 : 40;
+    },
+    getItemKey: (index) => tracks[index]?.path ?? index,
     overscan: 8,
   });
 
@@ -898,6 +939,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                   const track = tracks[row.index];
                   if (!track) return null;
                   const override = overrides[track.path] ?? {};
+                  const changedFieldCount = Object.keys(override).length;
                   const effective = resolveTrackSettings(track, override, {
                     format,
                     bitrate,
@@ -960,6 +1002,54 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                         channels: t('audioConvertTool.channels'),
                         volume: t('audioConvertTool.volume'),
                       }}
+                      preview={{
+                        mode: preview.state.path === track.path ? preview.state.mode : null,
+                        playing: preview.state.path === track.path && preview.state.playing,
+                        preparing: preview.state.path === track.path && preview.state.preparing,
+                        progress: preview.state.path === track.path ? preview.state.progress : 0,
+                        labels: {
+                          playSource: t('audioConvertTool.previewPlaySource', {
+                            name: track.name,
+                          }),
+                          playAdjusted: t('audioConvertTool.previewPlayAdjusted', {
+                            name: track.name,
+                          }),
+                          pauseSource: t('audioConvertTool.previewPauseSource', {
+                            name: track.name,
+                          }),
+                          pauseAdjusted: t('audioConvertTool.previewPauseAdjusted', {
+                            name: track.name,
+                          }),
+                          preparingSource: t('audioConvertTool.previewPreparingSource', {
+                            name: track.name,
+                          }),
+                          preparingAdjusted: t('audioConvertTool.previewPreparingAdjusted', {
+                            name: track.name,
+                          }),
+                        },
+                        // 试听用当前生效参数；转码阶段不叠音量滤镜，音量交给前端增益。
+                        onToggle: (mode) =>
+                          togglePreview({
+                            path: track.path,
+                            mode,
+                            format: effective.format,
+                            bitrateKbps: trackLossless ? 0 : effective.bitrate,
+                            sampleRate:
+                              effective.sampleRate === SOURCE_VALUE
+                                ? 0
+                                : Number(effective.sampleRate),
+                            channels:
+                              effective.channels === SOURCE_VALUE ? 0 : Number(effective.channels),
+                          }),
+                      }}
+                      expanded={isExpanded}
+                      onToggleExpanded={() => toggleExpanded(track.path)}
+                      expandLabel={t('audioConvertTool.expandTrack', { name: track.name })}
+                      collapseLabel={t('audioConvertTool.collapseTrack', { name: track.name })}
+                      changedFields={changedFieldCount}
+                      changedFieldsLabel={t('audioConvertTool.changedFields', {
+                        total: changedFieldCount,
+                      })}
                       volume={buildVolumeControl({
                         value: effective.volume,
                         globalValue: volume,
