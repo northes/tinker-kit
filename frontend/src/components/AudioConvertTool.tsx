@@ -24,6 +24,7 @@ import {
 } from '../lib/audioConvertBackend';
 import { hostOS } from '../app/window-appearance';
 import { AudioExportDialog } from './AudioExportDialog';
+import { ConfirmDialog } from './ConfirmDialog';
 import {
   AUDIO_VOLUME_DEFAULT,
   AudioTrackRow,
@@ -224,6 +225,8 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   const [exportTargetDir, setExportTargetDir] = useState('');
   const [recentDirs, setRecentDirs] = useState<string[]>([]);
   const [keepStructure, setKeepStructure] = useState(true);
+  // 待确认移除的音频行；非空时弹出确认，确认后才丢弃该行与其覆盖参数。
+  const [pendingRemove, setPendingRemove] = useState<TrackItem | null>(null);
   const runIDRef = useRef('');
   const tracksRef = useRef<TrackItem[]>([]);
 
@@ -515,6 +518,20 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       return next;
     });
   }, []);
+
+  // 整批进度：单条事件只有 0/1，这里按行状态聚合成「已导出 n/总数」。
+  const exportProgress = useMemo(() => {
+    if (!tracks.length) return null;
+    const done = tracks.filter((track) => {
+      if (track.result) {
+        return track.result.total > 0 && track.result.processed >= track.result.total;
+      }
+      const progress = track.progress;
+      return !!progress && progress.total > 0 && progress.done >= progress.total;
+    }).length;
+    if (!exporting && done === 0) return null;
+    return { done, total: tracks.length };
+  }, [exporting, tracks]);
 
   const virtualizer = useVirtualizer({
     count: tracks.length,
@@ -877,11 +894,13 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                     }),
                   );
                   const isExpanded = expanded.includes(track.path);
-                  const fieldForTrack = (field: string) =>
-                    t('audioConvertTool.fieldForTrack', {
-                      name: track.name,
-                      field,
-                    });
+                  const fieldForTrack = (field: string, overridden = false) =>
+                    t(
+                      overridden
+                        ? 'audioConvertTool.fieldForTrackOverridden'
+                        : 'audioConvertTool.fieldForTrack',
+                      { name: track.name, field },
+                    );
                   return (
                     <AudioTrackRow
                       key={track.path}
@@ -905,7 +924,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                       failuresExpanded={isExpanded}
                       onToggleFailures={() => toggleExpanded(track.path)}
                       onOpenFolder={() => void openFolder(track.root || track.path)}
-                      onRemove={() => removeTrack(track.path)}
+                      onRemove={() => setPendingRemove(track)}
                       removeDisabled={exporting}
                       removeLabel={t('audioConvertTool.removeSource', { name: track.name })}
                       failureDetailsLabel={t('audioConvertTool.failureDetails', {
@@ -925,7 +944,10 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                         value: effective.volume,
                         inherited: override.volume === undefined,
                         disabled: exporting,
-                        ariaLabel: fieldForTrack(t('audioConvertTool.volume')),
+                        ariaLabel: fieldForTrack(
+                          t('audioConvertTool.volume'),
+                          override.volume !== undefined,
+                        ),
                         onChange: (value) => updateOverride(track.path, { volume: value }),
                         onReset: () => removeOverrideField(track.path, 'volume'),
                       })}
@@ -936,7 +958,10 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                           inherited: override.format === undefined,
                           disabled: exporting,
                           items: inheritItems.format,
-                          ariaLabel: fieldForTrack(t('audioConvertTool.format')),
+                          ariaLabel: fieldForTrack(
+                            t('audioConvertTool.format'),
+                            override.format !== undefined,
+                          ),
                           onChange: (value) => {
                             if (value === INHERIT_VALUE) {
                               removeOverrideField(track.path, 'format');
@@ -958,7 +983,10 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                           inherited: override.bitrate === undefined,
                           disabled: exporting || trackLossless,
                           items: inheritItems.bitrate,
-                          ariaLabel: fieldForTrack(t('audioConvertTool.bitrate')),
+                          ariaLabel: fieldForTrack(
+                            t('audioConvertTool.bitrate'),
+                            override.bitrate !== undefined,
+                          ),
                           onChange: (value) => {
                             if (value === INHERIT_VALUE) {
                               removeOverrideField(track.path, 'bitrate');
@@ -973,7 +1001,10 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                           inherited: override.sampleRate === undefined,
                           disabled: exporting,
                           items: inheritItems.sampleRate,
-                          ariaLabel: fieldForTrack(t('audioConvertTool.sampleRate')),
+                          ariaLabel: fieldForTrack(
+                            t('audioConvertTool.sampleRate'),
+                            override.sampleRate !== undefined,
+                          ),
                           onChange: (value) => {
                             if (value === INHERIT_VALUE) {
                               removeOverrideField(track.path, 'sampleRate');
@@ -988,7 +1019,10 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                           inherited: override.channels === undefined,
                           disabled: exporting,
                           items: inheritItems.channels,
-                          ariaLabel: fieldForTrack(t('audioConvertTool.channels')),
+                          ariaLabel: fieldForTrack(
+                            t('audioConvertTool.channels'),
+                            override.channels !== undefined,
+                          ),
                           onChange: (value) => {
                             if (value === INHERIT_VALUE) {
                               removeOverrideField(track.path, 'channels');
@@ -1018,6 +1052,11 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
             {tracks.length ? (
               <span>{t('audioConvertTool.audioCount', { total: tracks.length })}</span>
+            ) : null}
+            {exportProgress ? (
+              <span className="tabular-nums">
+                {t('audioConvertTool.exportProgress', exportProgress)}
+              </span>
             ) : null}
             {importing ? (
               <span className="inline-flex items-center gap-1">
@@ -1053,10 +1092,31 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
         outputDir={exportTargetDir}
         recentDirs={recentDirs}
         keepStructure={keepStructure}
+        count={tracks.length}
         onKeepStructureChange={setKeepStructure}
         onSelectOutputDir={setExportTargetDir}
         onChooseFolder={() => void pickOutputDir()}
         onConfirm={() => void startExport()}
+      />
+
+      <ConfirmDialog
+        open={pendingRemove !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingRemove(null);
+        }}
+        title={t('audioConvertTool.removeConfirmTitle')}
+        description={
+          pendingRemove
+            ? t('audioConvertTool.removeConfirmDescription', { name: pendingRemove.name })
+            : undefined
+        }
+        confirmLabel={t('audioConvertTool.removeConfirmAction')}
+        destructive
+        onConfirm={() => {
+          if (!pendingRemove) return;
+          removeTrack(pendingRemove.path);
+          setPendingRemove(null);
+        }}
       />
     </ToolLayout>
   );

@@ -120,7 +120,11 @@ function TrackFieldSelect({
           aria-label={control.ariaLabel}
           disabled={control.disabled}
         >
-          {/* 继承状态下仍显示生效值，只用弱化颜色与覆盖值区分。 */}
+          {/* 覆盖状态用圆点形状标记，不依赖颜色；继承时没有圆点。 */}
+          {control.inherited ? null : (
+            <span className="size-1.5 flex-none rounded-full bg-primary" aria-hidden="true" />
+          )}
+          {/* 继承状态下仍显示生效值，并用弱化颜色与覆盖值区分。 */}
           <SelectValue className={control.inherited ? 'text-muted-foreground' : undefined}>
             {control.display}
           </SelectValue>

@@ -26,6 +26,7 @@ export type AudioExportDialogProps = {
   onSelectOutputDir: (outputDir: string) => void;
   onChooseFolder: () => void;
   onConfirm: () => void;
+  count: number;
 };
 
 export function AudioExportDialog({
@@ -38,6 +39,7 @@ export function AudioExportDialog({
   onSelectOutputDir,
   onChooseFolder,
   onConfirm,
+  count,
 }: AudioExportDialogProps) {
   const { t } = useTranslation();
   const formId = useId();
@@ -95,6 +97,11 @@ export function AudioExportDialog({
                 </SelectGroup>
               </SelectContent>
             </Select>
+            {outputDir ? null : (
+              <p className="m-0 text-xs text-muted-foreground">
+                {t('audioConvertTool.outputFolderRequired')}
+              </p>
+            )}
           </div>
 
           <Label className="items-start gap-2.5 font-normal">
@@ -113,6 +120,9 @@ export function AudioExportDialog({
             </span>
           </Label>
         </form>
+        <p className="m-0 text-xs text-muted-foreground">
+          {t('audioConvertTool.exportCount', { total: count })}
+        </p>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
