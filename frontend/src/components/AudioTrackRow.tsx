@@ -8,6 +8,7 @@ import {
 import { useId } from 'react';
 
 import { Button } from './ui/button';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from './ui/popover';
 import { Slider } from './ui/slider';
 import { ToolHeaderField } from './shared';
 import {
@@ -143,61 +144,85 @@ function TrackFieldSelect({
   );
 }
 
-// 工具栏与行内共用：滑块 + 百分比数值，覆盖状态下数值恢复常规色并出现复位按钮。
+// 工具栏与行内共用：触发器显示百分比，拖拽条只在 popover 内出现。
+// 覆盖状态下触发器恢复常规色并出现圆点；复位入口（跟随全局）也移入 popover。
 export function AudioVolumeField({
   label,
   control,
-  sliderClassName = 'w-[112px]',
 }: {
   label: string;
   control: TrackVolumeControl;
-  sliderClassName?: string;
 }) {
   const showReset = !control.inherited && control.onReset && control.resetLabel;
 
   return (
     <ToolHeaderField label={label}>
-      <div
-        className="flex h-7 min-w-0 items-center gap-2"
-        title={control.inherited ? control.followHint : undefined}
-      >
-        <Slider
-          className={`${sliderClassName} flex-none`}
-          min={AUDIO_VOLUME_MIN}
-          max={AUDIO_VOLUME_MAX}
-          step={AUDIO_VOLUME_STEP}
-          value={[control.value]}
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 w-[64px] justify-start gap-1.5 px-2 text-[11px] font-normal tabular-nums"
+              aria-label={control.ariaLabel}
+              title={control.inherited ? control.followHint : undefined}
+            />
+          }
           disabled={control.disabled}
-          aria-label={control.ariaLabel}
-          aria-valuetext={control.display}
-          onValueChange={(next) => {
-            const value = Array.isArray(next) ? next[0] : next;
-            if (typeof value !== 'number') return;
-            control.onChange(Math.round(value));
-          }}
-        />
-        <span
-          className={`w-9 flex-none text-right text-[11px] tabular-nums ${
-            control.inherited ? 'text-muted-foreground' : 'text-foreground'
-          }`}
-          title={control.inherited ? control.followHint : undefined}
         >
-          {control.display}
-        </span>
-        {showReset ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            className="flex-none text-muted-foreground/60 hover:text-foreground"
-            onClick={control.onReset}
-            aria-label={control.resetLabel}
-            title={control.resetLabel}
-          >
-            <ArrowCounterClockwise aria-hidden="true" />
-          </Button>
-        ) : null}
-      </div>
+          {/* 覆盖状态用圆点标记，与四个下拉保持同一套继承语言。 */}
+          {control.inherited ? null : (
+            <span className="size-1.5 flex-none rounded-full bg-primary" aria-hidden="true" />
+          )}
+          <span className={control.inherited ? 'text-muted-foreground' : 'text-foreground'}>
+            {control.display}
+          </span>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-60">
+          <div className="flex items-center justify-between gap-2">
+            <PopoverTitle className="text-[11px] font-medium text-muted-foreground">
+              {label}
+            </PopoverTitle>
+            <span
+              className={`text-[11px] tabular-nums ${
+                control.inherited ? 'text-muted-foreground' : 'text-foreground'
+              }`}
+              aria-hidden="true"
+            >
+              {control.display}
+            </span>
+          </div>
+          <Slider
+            min={AUDIO_VOLUME_MIN}
+            max={AUDIO_VOLUME_MAX}
+            step={AUDIO_VOLUME_STEP}
+            value={[control.value]}
+            disabled={control.disabled}
+            aria-label={control.ariaLabel}
+            aria-valuetext={control.display}
+            onValueChange={(next) => {
+              const value = Array.isArray(next) ? next[0] : next;
+              if (typeof value !== 'number') return;
+              control.onChange(Math.round(value));
+            }}
+          />
+          {showReset ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 justify-start gap-1.5 px-2 text-[11px] font-normal text-muted-foreground hover:text-foreground"
+              onClick={control.onReset}
+              aria-label={control.resetLabel}
+              title={control.resetLabel}
+            >
+              <ArrowCounterClockwise className="size-3.5" aria-hidden="true" />
+              <span>{control.resetLabel}</span>
+            </Button>
+          ) : null}
+        </PopoverContent>
+      </Popover>
     </ToolHeaderField>
   );
 }

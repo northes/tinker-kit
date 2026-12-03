@@ -829,7 +829,6 @@
     "channels": "声道",
     "volume": "音量",
     "volumeValue": "{{value}}%",
-    "followGlobal": "跟随全局",
     "followSource": "跟随源",
     "followGlobalValue": "跟随全局（{{value}}）",
     "notApplicable": "不适用",

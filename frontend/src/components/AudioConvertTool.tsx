@@ -606,6 +606,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   const buildVolumeControl = useCallback(
     ({
       value,
+      globalValue,
       inherited,
       disabled,
       ariaLabel,
@@ -613,6 +614,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       onReset,
     }: {
       value: number;
+      globalValue: number;
       inherited: boolean;
       disabled: boolean;
       ariaLabel: string;
@@ -629,7 +631,10 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
         followHint: inherited
           ? t('audioConvertTool.followGlobalValue', { value: display })
           : undefined,
-        resetLabel: t('audioConvertTool.followGlobal'),
+        // 复位按钮显示的是当前全局音量，而不是该行已覆盖的值。
+        resetLabel: t('audioConvertTool.followGlobalValue', {
+          value: t('audioConvertTool.volumeValue', { value: globalValue }),
+        }),
         onChange,
         onReset,
       };
@@ -777,7 +782,6 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
             />
             <AudioVolumeField
               label={t('audioConvertTool.volume')}
-              sliderClassName="w-[132px]"
               control={{
                 value: volume,
                 display: t('audioConvertTool.volumeValue', { value: volume }),
@@ -942,6 +946,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                       }}
                       volume={buildVolumeControl({
                         value: effective.volume,
+                        globalValue: volume,
                         inherited: override.volume === undefined,
                         disabled: exporting,
                         ariaLabel: fieldForTrack(

@@ -829,7 +829,6 @@
     "channels": "Channels",
     "volume": "Volume",
     "volumeValue": "{{value}}%",
-    "followGlobal": "Follow global",
     "followSource": "Follow source",
     "followGlobalValue": "Follow global ({{value}})",
     "notApplicable": "Not applicable",
