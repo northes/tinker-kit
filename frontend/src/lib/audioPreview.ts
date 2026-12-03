@@ -11,6 +11,8 @@ export type { AudioPreviewMode, AudioPreviewRequest };
 export type AudioPreviewState = {
   path: string;
   mode: AudioPreviewMode | null;
+  // 当前目标实际使用的参数；调用方可据此判断参数是否已过期。
+  request: AudioPreviewRequest | null;
   // 正在等后端返回试听地址（调整后的音频要先转码）。
   preparing: boolean;
   playing: boolean;
@@ -21,6 +23,7 @@ export type AudioPreviewState = {
 export const EMPTY_AUDIO_PREVIEW_STATE: AudioPreviewState = {
   path: '',
   mode: null,
+  request: null,
   preparing: false,
   playing: false,
   progress: 0,
@@ -219,6 +222,7 @@ export function useAudioPreview(onError: (error?: unknown) => void): AudioPrevie
       setState({
         path: request.path,
         mode: request.mode,
+        request,
         preparing: true,
         playing: false,
         progress: 0,

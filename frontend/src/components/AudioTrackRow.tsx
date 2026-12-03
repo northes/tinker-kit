@@ -80,6 +80,10 @@ export type TrackPreviewControl = {
     pauseAdjusted: string;
     preparingSource: string;
     preparingAdjusted: string;
+    // 按钮上的可见短标签：两枚按钮的可访问名只有在悬停/读屏时才出现，
+    // 可见文字才能让两枚按钮不靠猜区分。
+    source: string;
+    adjusted: string;
   };
   onToggle: (mode: AudioPreviewMode) => void;
 };
@@ -290,6 +294,7 @@ function PreviewButton({
 }) {
   const source = mode === 'source';
   const active = preview.mode === mode;
+  const targetLabel = source ? preview.labels.source : preview.labels.adjusted;
   const preparing = active && preview.preparing;
   const playing = active && preview.playing;
   const label = preparing
@@ -308,8 +313,11 @@ function PreviewButton({
     <Button
       type="button"
       variant="ghost"
-      size="icon-xs"
-      className="flex-none text-muted-foreground/70 hover:text-foreground"
+      size="xs"
+      // 图标只表达播放状态，可见短标签表达播放的是源还是调整后；当前目标用常规色标明。
+      className={`h-6 flex-none gap-1 px-1.5 text-[10px] font-normal tabular-nums ${
+        active ? 'text-foreground' : 'text-muted-foreground/70'
+      } hover:text-foreground`}
       aria-label={label}
       title={label}
       onClick={(event) => {
@@ -325,6 +333,7 @@ function PreviewButton({
       ) : (
         <Play aria-hidden="true" />
       )}
+      <span aria-hidden="true">{targetLabel}</span>
     </Button>
   );
 }
@@ -360,6 +369,7 @@ export function AudioTrackRow({
 }: AudioTrackRowProps) {
   const fieldId = useId();
   const paramsId = `${fieldId}-params`;
+  const failuresId = `${fieldId}-failures`;
   const showProgress = preview.mode !== null && (preview.playing || preview.progress > 0);
 
   return (
@@ -376,7 +386,7 @@ export function AudioTrackRow({
         onToggleExpanded();
       }}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="relative flex min-w-0 items-center gap-2">
         <MusicNotes className="size-3.5 flex-none text-muted-foreground" aria-hidden="true" />
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="min-w-0 truncate text-[11px] font-medium text-foreground" title={path}>
@@ -399,15 +409,11 @@ export function AudioTrackRow({
           <Badge
             variant="outline"
             className="h-4 flex-none px-1.5 text-[10px] font-normal tabular-nums text-muted-foreground"
-            title={changedFieldsLabel}
           >
             {changedFieldsLabel}
           </Badge>
         ) : null}
-        <span
-          className={`flex-none text-[10px] tabular-nums ${STATUS_TONE_CLASS[statusTone]}`}
-          title={status}
-        >
+        <span className={`flex-none text-[10px] tabular-nums ${STATUS_TONE_CLASS[statusTone]}`}>
           {status}
         </span>
         {failureLines.length ? (
@@ -419,6 +425,7 @@ export function AudioTrackRow({
             onClick={onToggleFailures}
             aria-label={failureDetailsLabel}
             aria-expanded={failuresExpanded}
+            aria-controls={failuresId}
             title={failureLines.join('\n')}
           >
             <WarningCircle aria-hidden="true" />
@@ -467,16 +474,19 @@ export function AudioTrackRow({
             aria-hidden="true"
           />
         </Button>
-      </div>
-
-      {showProgress ? (
-        <div className="ml-[22px] h-0.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+        {/* 进度线脱离文档流贴住标题行下沿：播放开始/结束时行高不变，虚拟列表不会整体位移。 */}
+        {showProgress ? (
           <div
-            className="h-full rounded-full bg-primary transition-[width] duration-150 ease-out"
-            style={{ width: `${Math.min(Math.max(preview.progress, 0), 1) * 100}%` }}
-          />
-        </div>
-      ) : null}
+            className="absolute right-0 -bottom-1 left-[22px] h-0.5 overflow-hidden rounded-full bg-muted"
+            aria-hidden="true"
+          >
+            <div
+              className="h-full rounded-full bg-primary transition-[width] duration-150 ease-out"
+              style={{ width: `${Math.min(Math.max(preview.progress, 0), 1) * 100}%` }}
+            />
+          </div>
+        ) : null}
+      </div>
 
       <div
         id={paramsId}
@@ -501,8 +511,11 @@ export function AudioTrackRow({
         <AudioVolumeField label={labels.volume} control={volume} />
       </div>
 
-      {failureLines.length && failuresExpanded ? (
-        <ul className="m-0 grid list-none gap-0.5 pl-[22px] text-[10px] text-destructive">
+      {failureLines.length ? (
+        <ul
+          id={failuresId}
+          className={`${failuresExpanded ? 'grid' : 'hidden'} m-0 list-none gap-0.5 pl-[22px] text-[10px] text-destructive`}
+        >
           {failureLines.map((line, lineIndex) => (
             <li key={`${lineIndex}-${line}`} className="break-all">
               {line}

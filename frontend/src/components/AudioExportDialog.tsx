@@ -3,7 +3,14 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from './ui/dialog';
 import { Label } from './ui/label';
 import {
   Select,
@@ -54,6 +61,9 @@ export function AudioExportDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t('audioConvertTool.exportDialogTitle')}</DialogTitle>
+          <DialogDescription>
+            {t('audioConvertTool.exportCount', { total: count })}
+          </DialogDescription>
         </DialogHeader>
         <form
           id={formId}
@@ -97,11 +107,6 @@ export function AudioExportDialog({
                 </SelectGroup>
               </SelectContent>
             </Select>
-            {outputDir ? null : (
-              <p className="m-0 text-xs text-muted-foreground">
-                {t('audioConvertTool.outputFolderRequired')}
-              </p>
-            )}
           </div>
 
           <Label className="items-start gap-2.5 font-normal">
@@ -120,9 +125,6 @@ export function AudioExportDialog({
             </span>
           </Label>
         </form>
-        <p className="m-0 text-xs text-muted-foreground">
-          {t('audioConvertTool.exportCount', { total: count })}
-        </p>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {t('common.cancel')}

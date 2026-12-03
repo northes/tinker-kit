@@ -21,7 +21,11 @@ import {
   getAudioConvertBackend,
   listenAudioConvertProgress,
 } from '../lib/audioConvertBackend';
-import { useAudioPreview } from '../lib/audioPreview';
+import {
+  useAudioPreview,
+  type AudioPreviewMode,
+  type AudioPreviewRequest,
+} from '../lib/audioPreview';
 import { hostOS } from '../app/window-appearance';
 import { AudioExportDialog } from './AudioExportDialog';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -143,6 +147,22 @@ function resolveTrackSettings(
   };
 }
 
+// 试听请求与导出共用同一套「生效参数 → 后端字段」映射：无损格式不带码率，跟随源用 0 表示。
+function buildPreviewRequest(
+  track: AudioConvertTrack,
+  effective: EffectiveTrackSettings,
+  mode: AudioPreviewMode,
+): AudioPreviewRequest {
+  return {
+    path: track.path,
+    mode,
+    format: effective.format,
+    bitrateKbps: isLossless(effective.format) ? 0 : effective.bitrate,
+    sampleRate: effective.sampleRate === SOURCE_VALUE ? 0 : Number(effective.sampleRate),
+    channels: effective.channels === SOURCE_VALUE ? 0 : Number(effective.channels),
+  };
+}
+
 // 空态用已安装的 lucide 收件箱，避开侧栏 Waveform；ToolEmptyState 只接受 phosphor 图标。
 const emptyStateIcon = (({ className }: { className?: string }) => (
   <LuInbox className={className} aria-hidden />
@@ -220,6 +240,8 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   const [exportFolder, setExportFolder] = useState('');
   const [canceled, setCanceled] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
+  // 失败明细与参数展开互不牵连：警告按钮只控制失败原因本身。
+  const [failuresOpen, setFailuresOpen] = useState<string[]>([]);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [exportTargetDir, setExportTargetDir] = useState('');
@@ -252,6 +274,41 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   useEffect(() => {
     setPreviewVolume(previewVolume);
   }, [previewVolume, setPreviewVolume]);
+
+  // 调整后试听的音频是按当时参数转码的；当前生效参数一变，旧音频不再代表现在的设置，
+  // 直接停播并清掉进度，避免用户在过期参数下做判断。
+  const previewRequest = preview.state.request;
+  useEffect(() => {
+    if (previewRequest?.mode !== 'adjusted') return;
+    const track = tracks.find((item) => item.path === previewRequest.path);
+    if (!track) return;
+    const effective = resolveTrackSettings(track, overrides[track.path] ?? {}, {
+      format,
+      bitrate,
+      sampleRate,
+      channels,
+      volume,
+    });
+    const next = buildPreviewRequest(track, effective, 'adjusted');
+    if (
+      next.format !== previewRequest.format ||
+      next.bitrateKbps !== previewRequest.bitrateKbps ||
+      next.sampleRate !== previewRequest.sampleRate ||
+      next.channels !== previewRequest.channels
+    ) {
+      stopPreview();
+    }
+  }, [
+    previewRequest,
+    tracks,
+    overrides,
+    format,
+    bitrate,
+    sampleRate,
+    channels,
+    volume,
+    stopPreview,
+  ]);
 
   // 标签保持常驻挂载，卸载不会随切换发生；失去焦点时就停播并清掉本次试听临时文件。
   const wasActiveRef = useRef(active);
@@ -393,6 +450,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
         return next;
       });
       setExpanded((current) => current.filter((item) => item !== path));
+      setFailuresOpen((current) => current.filter((item) => item !== path));
       if (previewPathRef.current === path) stopPreview();
     },
     [stopPreview],
@@ -402,6 +460,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
     setTracks([]);
     setOverrides({});
     setExpanded([]);
+    setFailuresOpen([]);
     setCanceled(false);
     stopPreview();
   }, [stopPreview]);
@@ -531,6 +590,12 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
 
   const toggleExpanded = useCallback((path: string) => {
     setExpanded((current) =>
+      current.includes(path) ? current.filter((item) => item !== path) : [...current, path],
+    );
+  }, []);
+
+  const toggleFailures = useCallback((path: string) => {
+    setFailuresOpen((current) =>
       current.includes(path) ? current.filter((item) => item !== path) : [...current, path],
     );
   }, []);
@@ -983,8 +1048,8 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                               : 'idle'
                       }
                       failureLines={failureLines}
-                      failuresExpanded={isExpanded}
-                      onToggleFailures={() => toggleExpanded(track.path)}
+                      failuresExpanded={failuresOpen.includes(track.path)}
+                      onToggleFailures={() => toggleFailures(track.path)}
                       onOpenFolder={() => void openFolder(track.root || track.path)}
                       onRemove={() => setPendingRemove(track)}
                       removeDisabled={exporting}
@@ -1026,21 +1091,12 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                           preparingAdjusted: t('audioConvertTool.previewPreparingAdjusted', {
                             name: track.name,
                           }),
+                          source: t('audioConvertTool.previewSourceLabel'),
+                          adjusted: t('audioConvertTool.previewAdjustedLabel'),
                         },
                         // 试听用当前生效参数；转码阶段不叠音量滤镜，音量交给前端增益。
                         onToggle: (mode) =>
-                          togglePreview({
-                            path: track.path,
-                            mode,
-                            format: effective.format,
-                            bitrateKbps: trackLossless ? 0 : effective.bitrate,
-                            sampleRate:
-                              effective.sampleRate === SOURCE_VALUE
-                                ? 0
-                                : Number(effective.sampleRate),
-                            channels:
-                              effective.channels === SOURCE_VALUE ? 0 : Number(effective.channels),
-                          }),
+                          togglePreview(buildPreviewRequest(track, effective, mode)),
                       }}
                       expanded={isExpanded}
                       onToggleExpanded={() => toggleExpanded(track.path)}
