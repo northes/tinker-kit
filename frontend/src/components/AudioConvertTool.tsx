@@ -610,6 +610,8 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       inherited,
       disabled,
       ariaLabel,
+      trackName,
+      overridden,
       onChange,
       onReset,
     }: {
@@ -618,6 +620,9 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
       inherited: boolean;
       disabled: boolean;
       ariaLabel: string;
+      // 行内音量要带上文件名与覆盖状态，工具栏的全局音量不传。
+      trackName?: string;
+      overridden?: boolean;
       onChange: (value: number) => void;
       onReset: () => void;
     }): TrackVolumeControl => {
@@ -628,6 +633,15 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
         inherited,
         disabled,
         ariaLabel,
+        // 触发器可访问名直接带当前数值，读屏 Tab 到按钮即可听到生效音量。
+        triggerAriaLabel: trackName
+          ? t(
+              overridden
+                ? 'audioConvertTool.volumeForTrackOverridden'
+                : 'audioConvertTool.volumeForTrack',
+              { name: trackName, value: display },
+            )
+          : t('audioConvertTool.volumeCurrent', { value: display }),
         followHint: inherited
           ? t('audioConvertTool.followGlobalValue', { value: display })
           : undefined,
@@ -786,6 +800,8 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                 value: volume,
                 display: t('audioConvertTool.volumeValue', { value: volume }),
                 inherited: false,
+                // 全局音量不是逐条覆盖，不显示覆盖圆点。
+                overridden: false,
                 disabled: exporting,
                 ariaLabel: t('audioConvertTool.volume'),
                 onChange: setVolume,
@@ -953,6 +969,8 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
                           t('audioConvertTool.volume'),
                           override.volume !== undefined,
                         ),
+                        trackName: track.name,
+                        overridden: override.volume !== undefined,
                         onChange: (value) => updateOverride(track.path, { volume: value }),
                         onReset: () => removeOverrideField(track.path, 'volume'),
                       })}

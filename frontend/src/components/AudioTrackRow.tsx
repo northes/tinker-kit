@@ -35,8 +35,14 @@ export type TrackVolumeControl = {
   value: number;
   display: string;
   inherited: boolean;
+  // 是否为逐条覆盖后的音量；工具栏的全局音量既非继承也非覆盖，显式传 false。
+  // 不传时按 `!inherited` 推断，行内调用点无需额外改动。
+  overridden?: boolean;
   disabled: boolean;
+  // 拖拽条的可访问名，不带数值：数值交给 aria-valuetext 播报，避免重复。
   ariaLabel: string;
+  // 触发器的可访问名，需带上当前生效值，读屏 Tab 到按钮即可听到数值。
+  triggerAriaLabel?: string;
   // 继承时用于说明「跟随全局（xx%）」，覆盖状态下不传。
   followHint?: string;
   resetLabel?: string;
@@ -121,10 +127,12 @@ function TrackFieldSelect({
           aria-label={control.ariaLabel}
           disabled={control.disabled}
         >
-          {/* 覆盖状态用圆点形状标记，不依赖颜色；继承时没有圆点。 */}
-          {control.inherited ? null : (
-            <span className="size-1.5 flex-none rounded-full bg-primary" aria-hidden="true" />
-          )}
+          {/* 覆盖状态用圆点形状标记，不依赖颜色；继承时只隐藏圆点，槽位始终占位。 */}
+          <span className="flex w-1.5 flex-none justify-center" aria-hidden="true">
+            <span
+              className={`size-1.5 rounded-full bg-primary ${control.inherited ? 'invisible' : ''}`}
+            />
+          </span>
           {/* 继承状态下仍显示生效值，并用弱化颜色与覆盖值区分。 */}
           <SelectValue className={control.inherited ? 'text-muted-foreground' : undefined}>
             {control.display}
@@ -154,6 +162,7 @@ export function AudioVolumeField({
   control: TrackVolumeControl;
 }) {
   const showReset = !control.inherited && control.onReset && control.resetLabel;
+  const overridden = control.overridden ?? !control.inherited;
 
   return (
     <ToolHeaderField label={label}>
@@ -164,17 +173,20 @@ export function AudioVolumeField({
               type="button"
               variant="outline"
               size="sm"
-              className="h-7 w-[64px] justify-start gap-1.5 px-2 text-[11px] font-normal tabular-nums"
-              aria-label={control.ariaLabel}
+              className="h-7 w-[64px] justify-start gap-1.5 pr-2 pl-2.5 text-[11px] font-normal tabular-nums"
+              aria-label={control.triggerAriaLabel ?? control.ariaLabel}
               title={control.inherited ? control.followHint : undefined}
             />
           }
           disabled={control.disabled}
         >
-          {/* 覆盖状态用圆点标记，与四个下拉保持同一套继承语言。 */}
-          {control.inherited ? null : (
-            <span className="size-1.5 flex-none rounded-full bg-primary" aria-hidden="true" />
-          )}
+          {/* 覆盖状态用圆点标记，与四个下拉保持同一套继承语言；全局音量不显示圆点。 */}
+          {/* 槽位始终存在，避免覆盖状态切换时文字横向跳动。 */}
+          <span className="flex w-1.5 flex-none justify-center" aria-hidden="true">
+            <span
+              className={`size-1.5 rounded-full bg-primary ${overridden ? '' : 'invisible'}`}
+            />
+          </span>
           <span className={control.inherited ? 'text-muted-foreground' : 'text-foreground'}>
             {control.display}
           </span>
