@@ -251,6 +251,8 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
   const [keepStructure, setKeepStructure] = useState(true);
   // 待确认移除的音频行；非空时弹出确认，确认后才丢弃该行与其覆盖参数。
   const [pendingRemove, setPendingRemove] = useState<TrackItem | null>(null);
+  // 清空列表会连带丢掉各行的单独设置，与移除单行一样需要确认。
+  const [confirmClear, setConfirmClear] = useState(false);
   const runIDRef = useRef('');
   const tracksRef = useRef<TrackItem[]>([]);
 
@@ -855,7 +857,7 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
               icon={X}
               variant="tertiary"
               disabled={exporting || !tracks.length}
-              onPress={clearTracks}
+              onPress={() => setConfirmClear(true)}
             />
             <ToolbarSelect
               id={`${fieldId}-format`}
@@ -1268,6 +1270,19 @@ export default function AudioConvertTool({ active }: { active?: boolean }) {
         onSelectOutputDir={setExportTargetDir}
         onChooseFolder={() => void pickOutputDir()}
         onConfirm={() => void startExport()}
+      />
+
+      <ConfirmDialog
+        open={confirmClear}
+        onOpenChange={setConfirmClear}
+        title={t('audioConvertTool.clearConfirmTitle')}
+        description={t('audioConvertTool.clearConfirmDescription', { count: tracks.length })}
+        confirmLabel={t('audioConvertTool.clearConfirmAction')}
+        destructive
+        onConfirm={() => {
+          clearTracks();
+          setConfirmClear(false);
+        }}
       />
 
       <ConfirmDialog
