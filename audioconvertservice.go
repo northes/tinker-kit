@@ -22,19 +22,29 @@ type AudioToolAvailability struct {
 	FFprobe bool `json:"ffprobe"`
 }
 
+// AudioExportItem 是一条音频及其最终参数，继承已在配置层解析完成。
 type AudioExportItem struct {
-	Type string `json:"type"`
-	Path string `json:"path"`
+	Path        string `json:"path"` // 音频文件绝对路径
+	Root        string `json:"root"` // 来源文件夹绝对路径；散文件为空
+	Format      string `json:"format"`
+	BitrateKbps int    `json:"bitrateKbps"` // 无损格式传 0
+	SampleRate  int    `json:"sampleRate"`  // 0 表示跟随源
+	Channels    int    `json:"channels"`    // 0 表示跟随源
 }
 
 type AudioExportRequest struct {
-	RunID       string            `json:"runID,omitempty"`
-	Items       []AudioExportItem `json:"items"`
-	OutputDir   string            `json:"outputDir"`
-	Format      string            `json:"format"`
-	BitrateKbps int               `json:"bitrateKbps"`
-	SampleRate  int               `json:"sampleRate"`
-	Channels    int               `json:"channels"`
+	RunID         string            `json:"runID,omitempty"`
+	Items         []AudioExportItem `json:"items"`
+	OutputDir     string            `json:"outputDir"`
+	KeepStructure bool              `json:"keepStructure"`
+}
+
+// AudioSourceFile 是导入路径枚举出的一条音频，用于生成逐条音频行。
+type AudioSourceFile struct {
+	Path         string `json:"path"`         // 音频文件绝对路径
+	Root         string `json:"root"`         // 来源文件夹绝对路径；散文件为空
+	RelativePath string `json:"relativePath"` // 相对 Root 的路径，散文件为文件名
+	Name         string `json:"name"`         // 展示用文件名
 }
 
 type AudioExportFailure struct {
@@ -42,20 +52,14 @@ type AudioExportFailure struct {
 	Reason       string `json:"reason"`
 }
 
-type AudioExportFile struct {
-	RelativePath string `json:"relativePath"`
-	OutputPath   string `json:"outputPath"`
-	Renamed      bool   `json:"renamed"`
-}
-
+// AudioExportItemResult 是单条音频的导出结果，失败时 OutputPath 为空。
 type AudioExportItemResult struct {
-	Path      string               `json:"path"`
-	Total     int                  `json:"total"`
-	Processed int                  `json:"processed"`
-	OutputDir string               `json:"outputDir,omitempty"`
-	Renamed   bool                 `json:"renamed"`
-	Files     []AudioExportFile    `json:"files"`
-	Failures  []AudioExportFailure `json:"failures"`
+	Path       string               `json:"path"`
+	Total      int                  `json:"total"`
+	Processed  int                  `json:"processed"`
+	OutputPath string               `json:"outputPath,omitempty"`
+	Renamed    bool                 `json:"renamed"`
+	Failures   []AudioExportFailure `json:"failures"`
 }
 
 type AudioExportResult struct {
@@ -174,8 +178,42 @@ func (s *AudioConvertService) countAudios(ctx context.Context, path, kind string
 		return 0, userError("errors.audio.toolsMissing")
 	}
 	count := 0
-	err := s.visitAudios(ctx, paths.ffprobe, AudioExportItem{Type: kind, Path: path}, func(audioInput) { count++ })
+	err := s.visitAudios(ctx, paths.ffprobe, path, kind, func(audioInput) { count++ })
 	return count, err
+}
+
+// ListAudios 枚举一个路径下的音频，供前端生成逐条音频行。
+// 传入音频文件时返回一条（Root 为空）；传入文件夹时递归返回其中确认含音频流的文件。
+func (s *AudioConvertService) ListAudios(ctx context.Context, path string) ([]AudioSourceFile, error) {
+	tools := s.findTools()
+	if !tools.ready() {
+		return nil, userError("errors.audio.toolsMissing")
+	}
+	absolute, err := absoluteAudioPath(path)
+	if err != nil {
+		return nil, userErrorCause("errors.audio.inputReadFailed", err)
+	}
+	info, err := os.Lstat(absolute)
+	if err != nil {
+		return nil, userErrorCause("errors.audio.inputReadFailed", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return []AudioSourceFile{}, nil
+	}
+	root := ""
+	if info.IsDir() {
+		root = absolute
+	}
+	files := []AudioSourceFile{}
+	err = s.visitAudios(ctx, tools.ffprobe, absolute, "", func(input audioInput) {
+		files = append(files, AudioSourceFile{
+			Path:         input.path,
+			Root:         root,
+			RelativePath: input.relativePath,
+			Name:         filepath.Base(input.path),
+		})
+	})
+	return files, err
 }
 
 type audioInput struct {
@@ -203,15 +241,16 @@ func defaultAudioProbeWorkers(jobs int) int {
 	return workers
 }
 
-// visitAudios 只把确认含音频流的常规文件交给统计或导出。
+// visitAudios 只把确认含音频流的常规文件交给统计、枚举或导出。
 // 明显不是音频的扩展名直接跳过；其余文件用有限工作池并发探测。符号链接不跟随。
-// 回调发生在全部探测结束之后，并按相对路径排序，因此导出顺序稳定。
+// kind 为空时按路径本身判断 file/folder，传入 folder 时要求该路径是目录。
+// 回调发生在全部探测结束之后，并按相对路径排序，因此顺序稳定。
 // 取消或单个文件探测失败不会丢掉已经确认的结果。
-func (s *AudioConvertService) visitAudios(ctx context.Context, ffprobe string, item AudioExportItem, visit func(audioInput)) error {
+func (s *AudioConvertService) visitAudios(ctx context.Context, ffprobe, target, kind string, visit func(audioInput)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	path, err := absoluteAudioPath(item.Path)
+	path, err := absoluteAudioPath(target)
 	if err != nil {
 		return userErrorCause("errors.audio.inputReadFailed", err)
 	}
@@ -222,7 +261,6 @@ func (s *AudioConvertService) visitAudios(ctx context.Context, ffprobe string, i
 	if info.Mode()&os.ModeSymlink != 0 {
 		return nil
 	}
-	kind := item.Type
 	if kind == "" {
 		if info.IsDir() {
 			kind = "folder"

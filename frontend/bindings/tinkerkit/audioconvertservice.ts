@@ -18,7 +18,8 @@ export function CancelExport(runID: string): $CancellablePromise<void> {
 }
 
 /**
- * ConvertExport 顺序转换一批音频。取消只停止尚未开始的文件。
+ * ConvertExport 顺序转换一批音频，每个 item 就是一首歌。
+ * 取消只停止尚未开始的文件，已开始的写完整。
  */
 export function ConvertExport(req: $models.AudioExportRequest): $CancellablePromise<$models.AudioExportResult> {
     return $Call.ByID(1134786301, req);
@@ -36,6 +37,14 @@ export function CountAudiosInFolder(path: string): $CancellablePromise<number> {
  */
 export function CountAudiosInPath(path: string): $CancellablePromise<number> {
     return $Call.ByID(663514032, path);
+}
+
+/**
+ * ListAudios 枚举一个路径下的音频，供前端生成逐条音频行。
+ * 传入音频文件时返回一条（Root 为空）；传入文件夹时递归返回其中确认含音频流的文件。
+ */
+export function ListAudios(path: string): $CancellablePromise<$models.AudioSourceFile[] | null> {
+    return $Call.ByID(1840901491, path);
 }
 
 /**

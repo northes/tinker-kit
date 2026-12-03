@@ -31,46 +31,65 @@ var audioFormats = map[string]audioFormat{
 	"wma":  {ext: ".wma", codec: "wmav2"},
 }
 
-func (req *AudioExportRequest) validate() (audioFormat, error) {
-	format, ok := audioFormats[req.Format]
+// validate 逐项校验全部音频的最终参数；任一项非法就整体失败。
+// 返回与 Items 下标对应的格式表，供转换时直接使用。
+func (req *AudioExportRequest) validate() ([]audioFormat, error) {
+	formats := make([]audioFormat, len(req.Items))
+	for index := range req.Items {
+		format, err := req.Items[index].validate()
+		if err != nil {
+			return nil, err
+		}
+		formats[index] = format
+	}
+	return formats, nil
+}
+
+// validate 校验单条音频的参数；无损格式必须传 0 比特率，有损格式省略时默认 192 kbps。
+func (item *AudioExportItem) validate() (audioFormat, error) {
+	format, ok := audioFormats[item.Format]
 	if !ok {
-		return audioFormat{}, userErrorParams("errors.audio.formatUnsupported", map[string]any{"format": req.Format})
+		return audioFormat{}, userErrorParams("errors.audio.formatUnsupported", map[string]any{"format": item.Format})
 	}
-	if !format.lossless {
-		if req.BitrateKbps == 0 {
-			req.BitrateKbps = 192
+	if format.lossless {
+		if item.BitrateKbps != 0 {
+			return audioFormat{}, userErrorParams("errors.audio.bitrateInvalid", map[string]any{"bitrate": item.BitrateKbps})
 		}
-		if !slices.Contains([]int{64, 96, 128, 160, 192, 256, 320}, req.BitrateKbps) {
-			return audioFormat{}, userErrorParams("errors.audio.bitrateInvalid", map[string]any{"bitrate": req.BitrateKbps})
+	} else {
+		if item.BitrateKbps == 0 {
+			item.BitrateKbps = 192
+		}
+		if !slices.Contains([]int{64, 96, 128, 160, 192, 256, 320}, item.BitrateKbps) {
+			return audioFormat{}, userErrorParams("errors.audio.bitrateInvalid", map[string]any{"bitrate": item.BitrateKbps})
 		}
 	}
-	if !slices.Contains([]int{0, 22050, 44100, 48000, 96000}, req.SampleRate) {
-		return audioFormat{}, userErrorParams("errors.audio.sampleRateInvalid", map[string]any{"sampleRate": req.SampleRate})
+	if !slices.Contains([]int{0, 22050, 44100, 48000, 96000}, item.SampleRate) {
+		return audioFormat{}, userErrorParams("errors.audio.sampleRateInvalid", map[string]any{"sampleRate": item.SampleRate})
 	}
-	if req.Channels < 0 || req.Channels > 2 {
-		return audioFormat{}, userErrorParams("errors.audio.channelsInvalid", map[string]any{"channels": req.Channels})
+	if item.Channels < 0 || item.Channels > 2 {
+		return audioFormat{}, userErrorParams("errors.audio.channelsInvalid", map[string]any{"channels": item.Channels})
 	}
 	return format, nil
 }
 
-func audioFFmpegArgs(input, output string, req AudioExportRequest, format audioFormat) []string {
+func audioFFmpegArgs(input, output string, item AudioExportItem, format audioFormat) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-xerror", "-n",
 		"-protocol_whitelist", "file", "-i", input, "-map", "0:a:0", "-map_metadata", "0", "-c:a", format.codec,
 	}
 	if !format.lossless {
-		args = append(args, "-b:a", strconv.Itoa(req.BitrateKbps)+"k")
-		switch req.Format {
+		args = append(args, "-b:a", strconv.Itoa(item.BitrateKbps)+"k")
+		switch item.Format {
 		case "opus":
 			args = append(args, "-vbr", "off")
 		case "ogg":
-			args = append(args, "-minrate", strconv.Itoa(req.BitrateKbps)+"k", "-maxrate", strconv.Itoa(req.BitrateKbps)+"k")
+			args = append(args, "-minrate", strconv.Itoa(item.BitrateKbps)+"k", "-maxrate", strconv.Itoa(item.BitrateKbps)+"k")
 		}
 	}
-	if req.SampleRate != 0 {
-		args = append(args, "-ar", strconv.Itoa(req.SampleRate))
+	if item.SampleRate != 0 {
+		args = append(args, "-ar", strconv.Itoa(item.SampleRate))
 	}
-	if req.Channels != 0 {
-		args = append(args, "-ac", strconv.Itoa(req.Channels))
+	if item.Channels != 0 {
+		args = append(args, "-ac", strconv.Itoa(item.Channels))
 	}
 	return append(args, output)
 }

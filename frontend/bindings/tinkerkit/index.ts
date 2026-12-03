@@ -34,11 +34,11 @@ export {
 
 export type {
     AudioExportFailure,
-    AudioExportFile,
     AudioExportItem,
     AudioExportItemResult,
     AudioExportRequest,
     AudioExportResult,
+    AudioSourceFile,
     AudioToolAvailability,
     CompletionOption,
     Config,

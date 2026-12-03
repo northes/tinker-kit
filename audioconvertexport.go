@@ -7,17 +7,26 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
-type audioExportPlan struct {
-	inputs []audioInput
-	// 保留子目录名，即使某个音频更换扩展名后和子目录重名。
+// audioFilePlan 是一条音频的落盘位置，全部落点在写出前确定。
+type audioFilePlan struct {
+	source string // 音频文件绝对路径
+	dir    string // 目标子目录绝对路径
+	stem   string // 去扩展名后的文件名
+}
+
+type audioExportLayout struct {
+	files []audioFilePlan
+	// 预留本批要用到的子目录名，即使某个音频更换扩展名后和子目录重名。
 	directories map[string]struct{}
 }
 
-// ConvertExport 顺序转换一批音频。取消只停止尚未开始的文件。
+// ConvertExport 顺序转换一批音频，每个 item 就是一首歌。
+// 取消只停止尚未开始的文件，已开始的写完整。
 func (s *AudioConvertService) ConvertExport(ctx context.Context, req AudioExportRequest) (AudioExportResult, error) {
-	format, err := req.validate()
+	formats, err := req.validate()
 	if err != nil {
 		return AudioExportResult{}, err
 	}
@@ -50,7 +59,7 @@ func (s *AudioConvertService) ConvertExport(ctx context.Context, req AudioExport
 	result := AudioExportResult{Items: make([]AudioExportItemResult, len(req.Items))}
 	for index, item := range req.Items {
 		result.Items[index] = AudioExportItemResult{
-			Path: item.Path, Files: []AudioExportFile{}, Failures: []AudioExportFailure{},
+			Path: item.Path, Total: 1, Failures: []AudioExportFailure{},
 		}
 	}
 	if ctx.Err() != nil {
@@ -73,52 +82,77 @@ func (s *AudioConvertService) ConvertExport(ctx context.Context, req AudioExport
 		s.mu.Unlock()
 	}()
 
-	// 所有输入在写出前确定，避免导出目录位于来源内时把本批刚转换的文件再读入。
-	plans := make([]audioExportPlan, len(req.Items))
+	// 所有落点在写出前确定，避免导出目录位于来源内时把本批刚转换的文件再读入。
+	layout := buildAudioExportLayout(req.Items, outputDir, req.KeepStructure)
 	for index := range req.Items {
 		if ctx.Err() != nil {
 			break
 		}
 		row := &result.Items[index]
-		kind, err := s.ProbeInputKind(req.Items[index].Path)
-		if err != nil {
-			relative := filepath.Base(req.Items[index].Path)
-			var userErr *localizedError
-			if errors.As(err, &userErr) {
-				row.fail(relative, err)
-			} else {
-				row.fail(relative, userErrorCause("errors.audio.inputReadFailed", err))
-			}
-			continue
-		}
-		req.Items[index].Type = kind
-		item := req.Items[index]
-		plan := &plans[index]
-		err = s.visitAudios(ctx, paths.ffprobe, item, func(input audioInput) {
-			plan.inputs = append(plan.inputs, input)
-		})
-		row.Total = len(plan.inputs)
-		if err != nil && ctx.Err() == nil {
-			relative := filepath.Base(item.Path)
-			if item.Type == "folder" {
-				relative = "."
-			}
-			row.fail(relative, err)
-		}
 		s.reportAudioProgress(req.RunID, index, row)
-	}
-
-	for index, plan := range plans {
-		if ctx.Err() != nil {
+		outputPath, renamed, err := s.convertAudioItem(ctx, paths.ffmpeg, layout.files[index], req.Items[index], formats[index], layout.directories)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			break
 		}
-		if len(plan.inputs) == 0 {
-			continue
+		if err != nil {
+			row.fail(filepath.Base(req.Items[index].Path), err)
+		} else {
+			row.OutputPath, row.Renamed = outputPath, renamed
 		}
-		s.convertAudioRow(ctx, paths.ffmpeg, outputDir, req, format, index, plan, &result.Items[index])
+		row.Processed = 1
+		s.reportAudioProgress(req.RunID, index, row)
 	}
 	result.Cancelled = ctx.Err() != nil
 	return result, nil
+}
+
+// buildAudioExportLayout 依据 KeepStructure 与 Root 计算每条音频的目标子目录与文件名。
+func buildAudioExportLayout(items []AudioExportItem, outputDir string, keepStructure bool) audioExportLayout {
+	layout := audioExportLayout{
+		files:       make([]audioFilePlan, len(items)),
+		directories: make(map[string]struct{}),
+	}
+	for index, item := range items {
+		source := item.Path
+		if absolute, err := absoluteAudioPath(item.Path); err == nil {
+			source = absolute
+		}
+		plan := audioFilePlan{
+			source: source,
+			dir:    outputDir,
+			stem:   audioOutputStem(item.Path),
+		}
+		if keepStructure && item.Root != "" {
+			if dir, ok := audioStructureDirectory(outputDir, item.Root, source); ok {
+				plan.dir = dir
+			}
+		}
+		layout.files[index] = plan
+		for dir := plan.dir; dir != outputDir && dir != "." && dir != string(filepath.Separator); dir = filepath.Dir(dir) {
+			layout.directories[dir] = struct{}{}
+		}
+	}
+	return layout
+}
+
+// audioStructureDirectory 返回保留结构时的目标子目录；无法相对 Root 定位时退回平铺。
+func audioStructureDirectory(outputDir, root, source string) (string, bool) {
+	absoluteRoot, err := absoluteAudioPath(root)
+	if err != nil {
+		return "", false
+	}
+	relative, err := filepath.Rel(absoluteRoot, source)
+	if err != nil || !audioRelativeInside(relative) {
+		return "", false
+	}
+	return filepath.Join(outputDir, filepath.Base(absoluteRoot), filepath.Dir(relative)), true
+}
+
+// audioRelativeInside 报告相对路径是否确实位于来源文件夹内部。
+func audioRelativeInside(relative string) bool {
+	return relative != "" && relative != "." && relative != ".." &&
+		!strings.HasPrefix(relative, ".."+string(filepath.Separator)) &&
+		!filepath.IsAbs(relative)
 }
 
 func audioExportDirectory(path string) (string, error) {
@@ -144,84 +178,46 @@ func (s *AudioConvertService) reportAudioProgress(runID string, index int, row *
 	s.emitProgress(audioExportProgress{RunID: runID, ItemIndex: index, Processed: row.Processed, Total: row.Total})
 }
 
-func (s *AudioConvertService) convertAudioRow(ctx context.Context, ffmpeg, outputDir string, req AudioExportRequest, format audioFormat, index int, plan audioExportPlan, row *AudioExportItemResult) {
-	if req.Items[index].Type == "folder" {
-		stem := filepath.Base(req.Items[index].Path) + "-" + req.Format
-		dir, renamed, err := claimAudioPath(outputDir, stem, "", func(path string) error {
-			return os.Mkdir(path, 0o777)
-		})
-		if err != nil {
-			row.fail(".", userErrorCause("errors.audio.outputPrepareFailed", err))
-			return
-		}
-		row.OutputDir, row.Renamed = dir, renamed
-		outputDir = dir
-		plan.directories = make(map[string]struct{})
-		for _, input := range plan.inputs {
-			for dir := filepath.Dir(input.relativePath); dir != "."; dir = filepath.Dir(dir) {
-				plan.directories[filepath.Join(outputDir, dir)] = struct{}{}
-			}
-		}
+// convertAudioItem 转换一首歌并独占发布结果，返回最终路径与是否因重名改号。
+func (s *AudioConvertService) convertAudioItem(ctx context.Context, ffmpeg string, plan audioFilePlan, item AudioExportItem, format audioFormat, directories map[string]struct{}) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
 	}
-
-	for _, input := range plan.inputs {
-		if ctx.Err() != nil {
-			break
-		}
-		file, err := s.convertAudioFile(ctx, ffmpeg, outputDir, req, format, input, plan.directories)
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			break
-		}
-		if err != nil {
-			row.fail(input.relativePath, err)
-		} else {
-			row.Files = append(row.Files, file)
-		}
-		row.Processed++
-		s.reportAudioProgress(req.RunID, index, row)
-	}
-}
-
-func (s *AudioConvertService) convertAudioFile(ctx context.Context, ffmpeg, outputDir string, req AudioExportRequest, format audioFormat, input audioInput, directories map[string]struct{}) (AudioExportFile, error) {
-	info, err := os.Lstat(input.path)
+	info, err := os.Lstat(plan.source)
 	if err != nil || !info.Mode().IsRegular() {
-		return AudioExportFile{}, userErrorCause("errors.audio.inputReadFailed", err)
+		return "", false, userErrorCause("errors.audio.inputReadFailed", err)
 	}
-	dir := filepath.Join(outputDir, filepath.Dir(input.relativePath))
-	if err := os.MkdirAll(dir, 0o777); err != nil {
-		return AudioExportFile{}, userErrorCause("errors.audio.outputPrepareFailed", err)
+	if err := os.MkdirAll(plan.dir, 0o777); err != nil {
+		return "", false, userErrorCause("errors.audio.outputPrepareFailed", err)
 	}
-	staging, err := os.MkdirTemp(dir, ".audio-convert-")
+	staging, err := os.MkdirTemp(plan.dir, ".audio-convert-")
 	if err != nil {
-		return AudioExportFile{}, userErrorCause("errors.audio.outputPrepareFailed", err)
+		return "", false, userErrorCause("errors.audio.outputPrepareFailed", err)
 	}
 	defer os.RemoveAll(staging)
 	tempPath := filepath.Join(staging, "output"+format.ext)
-	if err := ctx.Err(); err != nil {
-		return AudioExportFile{}, err
-	}
 	// 整个已开始的文件，包括成功后的发布，继续执行到完成。
-	args := audioFFmpegArgs(input.path, tempPath, req, format)
+	args := audioFFmpegArgs(plan.source, tempPath, item, format)
 	stderr, err := s.command(context.WithoutCancel(ctx), ffmpeg, args...).CombinedOutput()
 	if err != nil {
-		return AudioExportFile{}, audioConversionError(stderr, err)
+		return "", false, audioConversionError(stderr, err)
 	}
 
 	converted, err := os.Open(tempPath)
 	if err != nil {
-		return AudioExportFile{}, userErrorCause("errors.audio.outputWriteFailed", err)
+		return "", false, userErrorCause("errors.audio.outputWriteFailed", err)
 	}
 	defer converted.Close()
-	path, renamed, err := claimAudioPath(dir, audioOutputStem(input.relativePath), format.ext, func(path string) error {
+	path, renamed, err := claimAudioPath(plan.dir, plan.stem, format.ext, func(path string) error {
 		if _, reserved := directories[path]; reserved {
 			return fs.ErrExist
 		}
 		return writeAudioOutput(path, converted)
 	})
 	if err != nil {
-		return AudioExportFile{}, userErrorCause("errors.audio.outputWriteFailed", err)
+		return "", false, userErrorCause("errors.audio.outputWriteFailed", err)
 	}
-	return AudioExportFile{RelativePath: input.relativePath, OutputPath: path, Renamed: renamed}, nil
+	return path, renamed, nil
 }
 
 // writeAudioOutput 独占创建成品，避免覆盖源文件和在导出期间出现的重名文件。

@@ -103,24 +103,25 @@ func writeAudioFixture(t *testing.T, path, content string) string {
 func TestAudioExportRequestValidate(t *testing.T) {
 	cases := []struct {
 		name       string
-		request    AudioExportRequest
+		item       AudioExportItem
 		wantErrKey string
 		wantBit    int
 		wantFormat audioFormat
 	}{
-		{name: "default lossy bitrate", request: AudioExportRequest{Format: "mp3"}, wantBit: 192, wantFormat: audioFormats["mp3"]},
-		{name: "explicit bitrate", request: AudioExportRequest{Format: "ogg", BitrateKbps: 320}, wantBit: 320, wantFormat: audioFormats["ogg"]},
-		{name: "lossless keeps zero bitrate", request: AudioExportRequest{Format: "flac"}, wantBit: 0, wantFormat: audioFormats["flac"]},
-		{name: "alac uses m4a extension", request: AudioExportRequest{Format: "alac"}, wantBit: 0, wantFormat: audioFormats["alac"]},
-		{name: "unknown format", request: AudioExportRequest{Format: "aac"}, wantErrKey: "errors.audio.formatUnsupported"},
-		{name: "unsupported bitrate", request: AudioExportRequest{Format: "mp3", BitrateKbps: 100}, wantErrKey: "errors.audio.bitrateInvalid"},
-		{name: "unsupported sample rate", request: AudioExportRequest{Format: "mp3", SampleRate: 8000}, wantErrKey: "errors.audio.sampleRateInvalid"},
-		{name: "too many channels", request: AudioExportRequest{Format: "mp3", Channels: 3}, wantErrKey: "errors.audio.channelsInvalid"},
+		{name: "default lossy bitrate", item: AudioExportItem{Path: "a.mp3", Format: "mp3"}, wantBit: 192, wantFormat: audioFormats["mp3"]},
+		{name: "explicit bitrate", item: AudioExportItem{Path: "a.flac", Format: "ogg", BitrateKbps: 320}, wantBit: 320, wantFormat: audioFormats["ogg"]},
+		{name: "lossless keeps zero bitrate", item: AudioExportItem{Path: "a.mp3", Format: "flac"}, wantBit: 0, wantFormat: audioFormats["flac"]},
+		{name: "alac uses m4a extension", item: AudioExportItem{Path: "a.mp3", Format: "alac"}, wantBit: 0, wantFormat: audioFormats["alac"]},
+		{name: "unknown format", item: AudioExportItem{Path: "a.mp3", Format: "aac"}, wantErrKey: "errors.audio.formatUnsupported"},
+		{name: "unsupported bitrate", item: AudioExportItem{Path: "a.mp3", Format: "mp3", BitrateKbps: 100}, wantErrKey: "errors.audio.bitrateInvalid"},
+		{name: "lossless bitrate must be zero", item: AudioExportItem{Path: "a.mp3", Format: "wav", BitrateKbps: 192}, wantErrKey: "errors.audio.bitrateInvalid"},
+		{name: "unsupported sample rate", item: AudioExportItem{Path: "a.mp3", Format: "mp3", SampleRate: 8000}, wantErrKey: "errors.audio.sampleRateInvalid"},
+		{name: "too many channels", item: AudioExportItem{Path: "a.mp3", Format: "mp3", Channels: 3}, wantErrKey: "errors.audio.channelsInvalid"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			request := testCase.request
-			format, err := request.validate()
+			request := AudioExportRequest{Items: []AudioExportItem{testCase.item}}
+			formats, err := request.validate()
 			if testCase.wantErrKey != "" {
 				var localized *localizedError
 				if !errors.As(err, &localized) || localized.Key != testCase.wantErrKey {
@@ -131,18 +132,29 @@ func TestAudioExportRequestValidate(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if format != testCase.wantFormat {
-				t.Fatalf("format = %+v, want %+v", format, testCase.wantFormat)
+			if len(formats) != 1 || formats[0] != testCase.wantFormat {
+				t.Fatalf("formats = %+v, want %+v", formats, testCase.wantFormat)
 			}
-			if request.BitrateKbps != testCase.wantBit {
-				t.Fatalf("bitrate = %d, want %d", request.BitrateKbps, testCase.wantBit)
+			if request.Items[0].BitrateKbps != testCase.wantBit {
+				t.Fatalf("bitrate = %d, want %d", request.Items[0].BitrateKbps, testCase.wantBit)
 			}
 		})
 	}
 }
 
+func TestAudioExportRequestValidateRejectsAnyInvalidItem(t *testing.T) {
+	request := AudioExportRequest{Items: []AudioExportItem{
+		{Path: "ok.mp3", Format: "mp3", BitrateKbps: 320},
+		{Path: "bad.mp3", Format: "mp3", SampleRate: 8000},
+	}}
+	_, err := request.validate()
+	if key := localizedErrorKey(err); key != "errors.audio.sampleRateInvalid" {
+		t.Fatalf("error = %v (key %q)", err, key)
+	}
+}
+
 func TestAudioFFmpegArgs(t *testing.T) {
-	lossless := audioFFmpegArgs("/in/a.wav", "/out/a.flac", AudioExportRequest{Format: "flac", BitrateKbps: 192}, audioFormats["flac"])
+	lossless := audioFFmpegArgs("/in/a.wav", "/out/a.flac", AudioExportItem{Format: "flac", BitrateKbps: 0}, audioFormats["flac"])
 	if strings.Contains(strings.Join(lossless, " "), "-b:a") {
 		t.Fatalf("lossless args must not force bitrate: %v", lossless)
 	}
@@ -152,13 +164,13 @@ func TestAudioFFmpegArgs(t *testing.T) {
 		t.Fatalf("output must be last: %v", lossless)
 	}
 
-	lossy := audioFFmpegArgs("/in/a.flac", "/out/a.mp3", AudioExportRequest{Format: "mp3", BitrateKbps: 256, SampleRate: 44100, Channels: 2}, audioFormats["mp3"])
+	lossy := audioFFmpegArgs("/in/a.flac", "/out/a.mp3", AudioExportItem{Format: "mp3", BitrateKbps: 256, SampleRate: 44100, Channels: 2}, audioFormats["mp3"])
 	assertAudioArgs(t, lossy, "-b:a", "256k")
 	assertAudioArgs(t, lossy, "-ar", "44100")
 	assertAudioArgs(t, lossy, "-ac", "2")
 	assertAudioArgs(t, lossy, "-c:a", "libmp3lame")
 
-	follow := audioFFmpegArgs("/in/a.flac", "/out/a.opus", AudioExportRequest{Format: "opus", BitrateKbps: 96}, audioFormats["opus"])
+	follow := audioFFmpegArgs("/in/a.flac", "/out/a.opus", AudioExportItem{Format: "opus", BitrateKbps: 96}, audioFormats["opus"])
 	if strings.Contains(strings.Join(follow, " "), "-ar ") || strings.Contains(strings.Join(follow, " "), "-ac ") {
 		t.Fatalf("zero sample rate and channels must follow the source: %v", follow)
 	}
@@ -267,6 +279,62 @@ func TestCountAudiosProbesStreamsAndSkipsSymlinks(t *testing.T) {
 	}
 }
 
+func TestListAudiosReturnsSingleFileWithEmptyRoot(t *testing.T) {
+	service := newTestAudioService(t)
+	root := t.TempDir()
+	file := writeAudioFixture(t, filepath.Join(root, "nested", "song.mp3"), "AUDIO")
+
+	files, err := service.ListAudios(context.Background(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 {
+		t.Fatalf("files = %+v", files)
+	}
+	want := AudioSourceFile{Path: file, Root: "", RelativePath: "song.mp3", Name: "song.mp3"}
+	if files[0] != want {
+		t.Fatalf("file = %+v, want %+v", files[0], want)
+	}
+}
+
+func TestListAudiosExpandsFolderWithRootAndRelativePaths(t *testing.T) {
+	service := newTestAudioService(t)
+	root := t.TempDir()
+	album := filepath.Join(root, "Album")
+	writeAudioFixture(t, filepath.Join(album, "sub", "a.mp3"), "AUDIO")
+	writeAudioFixture(t, filepath.Join(album, "b.dat"), "AUDIO")
+	writeAudioFixture(t, filepath.Join(album, "notes.txt"), "text")
+	if err := os.Symlink(filepath.Join(album, "sub", "a.mp3"), filepath.Join(album, "link.mp3")); err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := service.ListAudios(context.Background(), album)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var relative []string
+	for _, file := range files {
+		relative = append(relative, file.RelativePath)
+		if file.Root != album {
+			t.Fatalf("Root = %q, want %q", file.Root, album)
+		}
+		if want := filepath.Join(album, file.RelativePath); file.Path != want {
+			t.Fatalf("Path = %q, want %q", file.Path, want)
+		}
+	}
+	if want := []string{"b.dat", filepath.Join("sub", "a.mp3")}; !slices.Equal(relative, want) {
+		t.Fatalf("list = %v, want %v", relative, want)
+	}
+}
+
+func TestListAudiosRejectsMissingTools(t *testing.T) {
+	service := newTestAudioService(t)
+	service.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	if _, err := service.ListAudios(context.Background(), t.TempDir()); localizedErrorKey(err) != "errors.audio.toolsMissing" {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 func TestProbeInputKindClassifiesFilesAndFolders(t *testing.T) {
 	service := newTestAudioService(t)
 	root := t.TempDir()
@@ -348,8 +416,10 @@ func TestOpenConvertFolderUsesInjectedOpener(t *testing.T) {
 func TestConvertExportMissingTools(t *testing.T) {
 	service := newTestAudioService(t)
 	service.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
-	if _, err := service.ConvertExport(context.Background(), AudioExportRequest{Format: "mp3", Items: []AudioExportItem{{Type: "file", Path: "a.mp3"}}}); err == nil {
+	if _, err := service.ConvertExport(context.Background(), AudioExportRequest{Items: []AudioExportItem{{Path: "a.mp3", Format: "mp3"}}}); err == nil {
 		t.Fatal("missing tools must fail")
+	} else if key := localizedErrorKey(err); key != "errors.audio.toolsMissing" {
+		t.Fatalf("missing tools key = %q", key)
 	}
 }
 
@@ -441,10 +511,10 @@ func writeAudioEnumFixture(t *testing.T) string {
 }
 
 // collectAudioPaths 收集一次枚举得到的相对路径，已经按相对路径排序。
-func collectAudioPaths(t *testing.T, service *AudioConvertService, item AudioExportItem) []string {
+func collectAudioPaths(t *testing.T, service *AudioConvertService, path, kind string) []string {
 	t.Helper()
 	var paths []string
-	if err := service.visitAudios(context.Background(), "ffprobe", item, func(input audioInput) {
+	if err := service.visitAudios(context.Background(), "ffprobe", path, kind, func(input audioInput) {
 		paths = append(paths, input.relativePath)
 	}); err != nil {
 		t.Fatal(err)
@@ -467,7 +537,7 @@ func TestVisitAudiosSkipsNonAudioExtensionsWithoutProbing(t *testing.T) {
 		return helper(ctx, name, args...)
 	}
 
-	got := collectAudioPaths(t, service, AudioExportItem{Type: "folder", Path: root})
+	got := collectAudioPaths(t, service, root, "folder")
 	want := []string{".hidden", "clip.m2ts", "mystery.dat", "nested/voice.aac", "noext", "song.mp3", "video.mp4", "video.ts"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("音频列表 = %v, 期望 %v", got, want)
@@ -504,11 +574,11 @@ func TestVisitAudiosConcurrentMatchesSerial(t *testing.T) {
 	root := writeAudioEnumFixture(t)
 	serialService := newTestAudioService(t)
 	serialService.probeWorkers = func(int) int { return 1 }
-	serial := collectAudioPaths(t, serialService, AudioExportItem{Type: "folder", Path: root})
+	serial := collectAudioPaths(t, serialService, root, "folder")
 
 	concurrentService := newTestAudioService(t)
 	concurrentService.probeWorkers = func(int) int { return 8 }
-	concurrent := collectAudioPaths(t, concurrentService, AudioExportItem{Type: "folder", Path: root})
+	concurrent := collectAudioPaths(t, concurrentService, root, "folder")
 
 	if !slices.Equal(serial, concurrent) {
 		t.Fatalf("并发结果 %v 与串行结果 %v 不一致", concurrent, serial)
@@ -549,7 +619,7 @@ func TestVisitAudiosCancelStopsUnstartedFiles(t *testing.T) {
 	)
 	go func() {
 		defer close(done)
-		err = service.visitAudios(ctx, "ffprobe", AudioExportItem{Type: "folder", Path: root}, func(input audioInput) {
+		err = service.visitAudios(ctx, "ffprobe", root, "folder", func(input audioInput) {
 			got = append(got, input.relativePath)
 		})
 	}()
@@ -576,7 +646,7 @@ func TestVisitAudiosCancelStopsUnstartedFiles(t *testing.T) {
 	}
 }
 
-func TestConvertExportOrdersByRelativePath(t *testing.T) {
+func TestListAudiosOrdersByRelativePathAndKeepsConcurrency(t *testing.T) {
 	service := newTestAudioService(t)
 	service.probeWorkers = func(int) int { return 4 }
 	root := t.TempDir()
@@ -606,21 +676,23 @@ func TestConvertExportOrdersByRelativePath(t *testing.T) {
 		return helper(ctx, name, args...)
 	}
 
-	result, err := service.ConvertExport(context.Background(), AudioExportRequest{
-		Items:     []AudioExportItem{{Type: "folder", Path: album}},
-		OutputDir: t.TempDir(), Format: "mp3",
-	})
+	files, err := service.ListAudios(context.Background(), album)
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := result.Items[0]
 	want := []string{filepath.Join("a", "a.mp3"), filepath.Join("a", "b.mp3"), "m.wav", "z.mp3"}
 	var got []string
-	for _, file := range row.Files {
+	for _, file := range files {
 		got = append(got, file.RelativePath)
+		if file.Root != album {
+			t.Fatalf("Root = %q, want %q", file.Root, album)
+		}
+		if file.Name != filepath.Base(file.Path) {
+			t.Fatalf("Name = %q, Path = %q", file.Name, file.Path)
+		}
 	}
 	if !slices.Equal(got, want) {
-		t.Fatalf("导出顺序 = %v, 期望 %v", got, want)
+		t.Fatalf("枚举顺序 = %v, 期望 %v", got, want)
 	}
 	if maxRunning.Load() < 2 {
 		t.Fatalf("探测没有并发: max=%d", maxRunning.Load())
@@ -640,7 +712,7 @@ func TestVisitAudiosSkipsNonMediaProbeFailure(t *testing.T) {
 		}
 		return helper(ctx, name, args...)
 	}
-	got := collectAudioPaths(t, service, AudioExportItem{Type: "folder", Path: root})
+	got := collectAudioPaths(t, service, root, "folder")
 	if !slices.Equal(got, []string{"good.mp3"}) {
 		t.Fatalf("结果 = %v, 期望仅 good.mp3", got)
 	}
@@ -657,7 +729,7 @@ func TestVisitAudiosReportsProbeFailure(t *testing.T) {
 		return exec.CommandContext(ctx, missing)
 	}
 	var visited int
-	err := service.visitAudios(context.Background(), "ffprobe", AudioExportItem{Type: "folder", Path: root}, func(audioInput) {
+	err := service.visitAudios(context.Background(), "ffprobe", root, "folder", func(audioInput) {
 		visited++
 	})
 	if key := localizedErrorKey(err); key != "errors.audio.probeFailed" {

@@ -6,24 +6,46 @@ export interface AudioExportFailure {
     "reason": string;
 }
 
-export interface AudioExportFile {
-    "relativePath": string;
-    "outputPath": string;
-    "renamed": boolean;
-}
-
+/**
+ * AudioExportItem 是一条音频及其最终参数，继承已在配置层解析完成。
+ */
 export interface AudioExportItem {
-    "type": string;
+    /**
+     * 音频文件绝对路径
+     */
     "path": string;
+
+    /**
+     * 来源文件夹绝对路径；散文件为空
+     */
+    "root": string;
+    "format": string;
+
+    /**
+     * 无损格式传 0
+     */
+    "bitrateKbps": number;
+
+    /**
+     * 0 表示跟随源
+     */
+    "sampleRate": number;
+
+    /**
+     * 0 表示跟随源
+     */
+    "channels": number;
 }
 
+/**
+ * AudioExportItemResult 是单条音频的导出结果，失败时 OutputPath 为空。
+ */
 export interface AudioExportItemResult {
     "path": string;
     "total": number;
     "processed": number;
-    "outputDir"?: string;
+    "outputPath"?: string;
     "renamed": boolean;
-    "files": AudioExportFile[] | null;
     "failures": AudioExportFailure[] | null;
 }
 
@@ -31,15 +53,37 @@ export interface AudioExportRequest {
     "runID"?: string;
     "items": AudioExportItem[] | null;
     "outputDir": string;
-    "format": string;
-    "bitrateKbps": number;
-    "sampleRate": number;
-    "channels": number;
+    "keepStructure": boolean;
 }
 
 export interface AudioExportResult {
     "cancelled": boolean;
     "items": AudioExportItemResult[] | null;
+}
+
+/**
+ * AudioSourceFile 是导入路径枚举出的一条音频，用于生成逐条音频行。
+ */
+export interface AudioSourceFile {
+    /**
+     * 音频文件绝对路径
+     */
+    "path": string;
+
+    /**
+     * 来源文件夹绝对路径；散文件为空
+     */
+    "root": string;
+
+    /**
+     * 相对 Root 的路径，散文件为文件名
+     */
+    "relativePath": string;
+
+    /**
+     * 展示用文件名
+     */
+    "name": string;
 }
 
 export interface AudioToolAvailability {
