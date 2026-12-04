@@ -243,8 +243,14 @@ func main() {
 		}
 		cfg := cfgService.Get()
 		applyWindowEffect(window.NativeWindow(), windowChromeDark(cfg), cfg.WindowBlur, cfg.WindowOpacity)
+		alignWindowButtons(window.NativeWindow())
 	})
 	window.Show()
+	alignWindowButtons(window.NativeWindow())
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		alignWindowButtons(window.NativeWindow())
+	}()
 	updateService.setBeforeRestart(func() {
 		// 更新重启走真实退出，避免 WindowClosing 钩子把它当成隐藏到托盘。
 		isQuitting = true
@@ -270,7 +276,11 @@ func main() {
 		}
 	}
 	window.RegisterHook(events.Common.WindowDidMove, func(*application.WindowEvent) { persistBounds() })
-	window.RegisterHook(events.Common.WindowDidResize, func(*application.WindowEvent) { persistBounds() })
+	window.RegisterHook(events.Common.WindowDidResize, func(*application.WindowEvent) {
+		persistBounds()
+		// 系统会在拉伸窗口时把红绿灯放回标题栏视图的默认位置。
+		alignWindowButtons(window.NativeWindow())
+	})
 	app.OnShutdown(flushBounds)
 
 	en := cfgService.Get().Language == "en-US"
