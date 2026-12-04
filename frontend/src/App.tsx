@@ -1365,7 +1365,7 @@ function AppShell() {
     : '';
   return (
     <>
-      <Toaster />
+      <Toaster timeout={2000} />
       <TaskCenter
         settings={settings}
         onSettingsChange={(patch) => setSettings((current) => ({ ...current, ...patch }))}
