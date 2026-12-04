@@ -749,14 +749,13 @@ export function WorkspaceTabBar({
   });
   tabMotionHold.current = tabMotion;
   useFlushWorkspaceTabFitWidth(fitToContent, tabMotion, tabFitWidthRef);
-  const { highlight: activeHighlight, reducedMotion: tabHighlightReduced } =
-    useWorkspaceTabActiveHighlight({
-      activeId,
-      tabIds,
-      tabNodes: tabRefs,
-      listRef,
-      viewportRef,
-    });
+  useWorkspaceTabActiveHighlight({
+    activeId,
+    tabIds,
+    tabNodes: tabRefs,
+    listRef,
+    viewportRef,
+  });
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 items-center">
@@ -800,21 +799,6 @@ export function WorkspaceTabBar({
               aria-label={t('workspaceTabs.list')}
               className="relative isolate flex h-full items-center gap-1"
             >
-              {activeHighlight ? (
-                <div
-                  aria-hidden
-                  data-workspace-tab-highlight=""
-                  data-workspace-tab-highlight-reduced={
-                    tabHighlightReduced ? '' : undefined
-                  }
-                  className="workspace-tab-highlight pointer-events-none absolute top-0 left-0 -z-10 rounded-md"
-                  style={{
-                    width: activeHighlight.width,
-                    height: activeHighlight.height,
-                    transform: `translate3d(${activeHighlight.x}px, ${activeHighlight.y}px, 0)`,
-                  }}
-                />
-              ) : null}
               {tabs.map((tab) => (
                 <WorkspaceTabItem
                   key={tab.id}

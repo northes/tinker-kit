@@ -1,5 +1,16 @@
+@property --active-tab-left {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+@property --active-tab-right {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+
 :root {
-  --app-titlebar-height: 38px;
+  --app-titlebar-height: 28px;
   --app-titlebar-pad-left: 76px;
   /* 标签基础宽度由设置写入。实际宽度默认等于基础宽度；打开图标后加 20px。
      不能写成同一个变量自引用，calc(var(--workspace-tab-width) + 20px) 会失效。 */
@@ -30,7 +41,7 @@
 }
 /* macOS 27 起系统窗口的红绿灯区域更宽更高，标题栏几何需独立适配；其余平台沿用默认值。 */
 :root[data-titlebar-variant='tall'] {
-  --app-titlebar-height: 52px;
+  --app-titlebar-height: 42px;
   --app-titlebar-pad-left: 96px;
 }
 :root[data-show-tab-icons='true'] {
@@ -66,8 +77,39 @@ body {
   overflow: hidden;
   background: transparent;
 }
-.app-titlebar {
-  background: var(--chrome-fill);
+/* 标签和标题栏先画成同一个不透明表面，再统一应用窗口透明度。 */
+.app-titlebar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--chrome);
+  opacity: var(--window-opacity);
+}
+.app-titlebar[data-active-tab-fill]::before {
+  --tab-width: calc(var(--active-tab-right) - var(--active-tab-left));
+  --tab-radius: min(calc(var(--radius) * 0.6), calc(var(--tab-width) / 2));
+  --tab-inner-left: calc(var(--active-tab-left) + var(--tab-radius));
+  --tab-corner-top: calc(var(--active-tab-top) + var(--tab-radius));
+  --tab-right-corner: calc(var(--active-tab-right) - var(--tab-radius));
+  --tab-left-join: calc(var(--active-tab-left) - var(--tab-radius));
+  /* 上方两角向内收，下方两角展开接到工作区面板。 */
+  background:
+    radial-gradient(circle at 100% 100%, var(--background) calc(var(--tab-radius) - 0.5px), transparent var(--tab-radius))
+      var(--active-tab-left) var(--active-tab-top) / var(--tab-radius) var(--tab-radius),
+    radial-gradient(circle at 0 100%, var(--background) calc(var(--tab-radius) - 0.5px), transparent var(--tab-radius))
+      var(--tab-right-corner) var(--active-tab-top) / var(--tab-radius) var(--tab-radius),
+    radial-gradient(circle at 0 0, transparent calc(var(--tab-radius) - 0.5px), var(--background) var(--tab-radius))
+      var(--tab-left-join) 100% / var(--tab-radius) var(--tab-radius),
+    radial-gradient(circle at 100% 0, transparent calc(var(--tab-radius) - 0.5px), var(--background) var(--tab-radius))
+      var(--active-tab-right) 100% / var(--tab-radius) var(--tab-radius),
+    linear-gradient(var(--background), var(--background))
+      var(--tab-inner-left) var(--active-tab-top) / calc(var(--tab-width) - 2 * var(--tab-radius)) var(--tab-radius),
+    linear-gradient(var(--background), var(--background))
+      var(--active-tab-left) var(--tab-corner-top) / var(--tab-width) calc(100% - var(--tab-corner-top))
+      var(--chrome);
+  background-repeat: no-repeat;
 }
 /* 左、右、底 8px 缝用边框而不是父层铺底，避免半透明窗底从圆角面板下面再透出来。 */
 .window-frame {
@@ -175,9 +217,6 @@ body {
 .workspace-tab-fade-panel {
   background-image: linear-gradient(to right, transparent, var(--panel-fill));
 }
-.workspace-tab-highlight {
-  background: var(--panel-fill);
-}
 /* Base UI Dialog 的内部 inert 遮罩也必须覆盖原生标题栏，避免在标题栏留下未模糊区域。 */
 [data-base-ui-inert][role='presentation'] {
   top: 0 !important;
@@ -277,11 +316,10 @@ textarea,
     transform: translate3d(-6px, 0, 0) scale(0.96);
   }
   /* 标签等宽，高亮宽度不需要过渡。宽度设置落地时连位移一起跳过，避免色块比标签晚一截。 */
-  [data-workspace-tab-highlight]:not([data-workspace-tab-highlight-reduced]) {
-    transition: transform var(--motion-slide-duration) var(--motion-slide-ease);
-  }
-  :root[data-workspace-tab-width-snap] [data-workspace-tab-highlight] {
-    transition: none;
+  :root:not([data-workspace-tab-width-snap]) .app-titlebar[data-active-tab-fill='slide'] {
+    transition:
+      --active-tab-left var(--motion-slide-duration) var(--motion-slide-ease),
+      --active-tab-right var(--motion-slide-duration) var(--motion-slide-ease);
   }
 }
 /* ScrollArea.scrollFade：按滚动偏移在可滚动方向边缘渐隐内容。 */

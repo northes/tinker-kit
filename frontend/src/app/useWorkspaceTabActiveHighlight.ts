@@ -1,35 +1,5 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
-
-export type WorkspaceTabActiveHighlight = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-};
-
-function prefersReducedMotion() {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
-function measureActiveHighlight(
-  list: HTMLElement,
-  tab: HTMLElement,
-): WorkspaceTabActiveHighlight {
-  const listRect = list.getBoundingClientRect();
-  const tabRect = tab.getBoundingClientRect();
-  return {
-    x: tabRect.left - listRect.left,
-    y: tabRect.top - listRect.top,
-    width: tabRect.width,
-    height: tabRect.height,
-  };
-}
-
-function highlightEqual(a: WorkspaceTabActiveHighlight | null, b: WorkspaceTabActiveHighlight) {
-  if (!a) return false;
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-}
 
 export function useWorkspaceTabActiveHighlight({
   activeId,
@@ -44,47 +14,66 @@ export function useWorkspaceTabActiveHighlight({
   listRef: RefObject<HTMLElement | null>;
   viewportRef: RefObject<HTMLElement | null>;
 }) {
-  const [highlight, setHighlight] = useState<WorkspaceTabActiveHighlight | null>(null);
-  const idKey = tabIds.join('\0');
+  const previousActiveId = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     const list = listRef.current;
-    const nodes = tabNodes.current;
-    if (!list || !nodes || !activeId) {
-      setHighlight(null);
-      return;
-    }
+    const titlebar = list?.closest<HTMLElement>('.app-titlebar');
+    const viewport = viewportRef.current;
+    const tab = activeId ? tabNodes.current.get(activeId) : undefined;
+    const animate = previousActiveId.current !== null && previousActiveId.current !== activeId;
+    previousActiveId.current = activeId;
+    if (!titlebar) return;
 
-    const sync = () => {
-      const currentList = listRef.current;
-      const currentNodes = tabNodes.current;
-      if (!currentList || !currentNodes || !activeId) {
-        setHighlight((current) => (current ? null : current));
+    const sync = (slide: boolean) => {
+      const tabRect = tab?.getBoundingClientRect();
+      const visibleRect = (viewport ?? list)?.getBoundingClientRect();
+      if (!tabRect || !visibleRect) {
+        delete titlebar.dataset.activeTabFill;
         return;
       }
-      const tab = currentNodes.get(activeId);
-      if (!tab || !tab.offsetWidth) {
-        setHighlight((current) => (current ? null : current));
+
+      const titlebarRect = titlebar.getBoundingClientRect();
+      const left = Math.max(tabRect.left, visibleRect.left) - titlebarRect.left;
+      const right = Math.min(tabRect.right, visibleRect.right) - titlebarRect.left;
+      if (right <= left) {
+        delete titlebar.dataset.activeTabFill;
         return;
       }
-      const next = measureActiveHighlight(currentList, tab);
-      setHighlight((previous) => (highlightEqual(previous, next) ? previous : next));
+
+      const leftValue = `${left}px`;
+      const rightValue = `${right}px`;
+      const topValue = `${tabRect.top - titlebarRect.top}px`;
+      const style = titlebar.style;
+      if (
+        titlebar.dataset.activeTabFill &&
+        style.getPropertyValue('--active-tab-left') === leftValue &&
+        style.getPropertyValue('--active-tab-right') === rightValue &&
+        style.getPropertyValue('--active-tab-top') === topValue
+      ) {
+        return;
+      }
+
+      titlebar.dataset.activeTabFill = slide && titlebar.dataset.activeTabFill ? 'slide' : 'visible';
+      style.setProperty('--active-tab-left', leftValue);
+      style.setProperty('--active-tab-right', rightValue);
+      style.setProperty('--active-tab-top', topValue);
     };
 
-    sync();
-    const observer = new ResizeObserver(sync);
-    observer.observe(list);
+    sync(animate);
+    const syncLayout = () => sync(false);
+    const observer = new ResizeObserver(syncLayout);
+    observer.observe(titlebar);
+    if (list) observer.observe(list);
+    if (viewport) observer.observe(viewport);
     for (const id of tabIds) {
-      const node = nodes.get(id);
+      const node = tabNodes.current.get(id);
       if (node) observer.observe(node);
     }
-    const viewport = viewportRef.current;
-    viewport?.addEventListener('scroll', sync, { passive: true });
+    viewport?.addEventListener('scroll', syncLayout, { passive: true });
     return () => {
       observer.disconnect();
-      viewport?.removeEventListener('scroll', sync);
+      viewport?.removeEventListener('scroll', syncLayout);
     };
-  }, [activeId, idKey, listRef, tabNodes, tabIds, viewportRef]);
-
-  return { highlight, reducedMotion: prefersReducedMotion() };
+  }, [activeId, listRef, tabIds, tabNodes, viewportRef]);
 }
