@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -38,13 +39,14 @@ type ImageImportEntry struct {
 
 type imageArchiveMember struct{ offset, size int64 }
 type imageArchive struct {
-	file        *os.File
-	members     map[string]imageArchiveMember
-	docker      tarball.Manifest
-	index       v1.IndexManifest
-	oci         bool
-	fingerprint string
-	entries     []ImageImportEntry
+	file                *os.File
+	members             map[string]imageArchiveMember
+	docker              tarball.Manifest
+	index               v1.IndexManifest
+	ociDockerCandidates []tarball.Manifest
+	oci                 bool
+	fingerprint         string
+	entries             []ImageImportEntry
 }
 
 func importError(err error) error {
@@ -135,10 +137,12 @@ func readImageArchive(ctx context.Context, filename string) (_ *imageArchive, re
 			return nil, importError(err)
 		}
 		for i, descriptor := range a.index.Manifests {
-			platforms, err := a.ociPlatforms(ctx, descriptor, map[string]bool{})
+			var candidates tarball.Manifest
+			platforms, err := a.ociPlatforms(ctx, descriptor, map[string]bool{}, &candidates)
 			if err != nil {
 				return nil, err
 			}
+			a.ociDockerCandidates = append(a.ociDockerCandidates, candidates)
 			// Docker/containerd 将完整镜像名与 OCI 引用标签分别保存在两个 annotation 中。
 			// OCI ref.name 可以只有 tag，不能直接把它当作仓库名补 latest。
 			reference := descriptor.Annotations["io.containerd.image.name"]
@@ -212,7 +216,7 @@ func (a *imageArchive) readJSON(member string, value any) error {
 	return nil
 }
 
-func (a *imageArchive) ociPlatforms(ctx context.Context, descriptor v1.Descriptor, visited map[string]bool) ([]string, error) {
+func (a *imageArchive) ociPlatforms(ctx context.Context, descriptor v1.Descriptor, visited map[string]bool, candidates *tarball.Manifest) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -241,7 +245,7 @@ func (a *imageArchive) ociPlatforms(ctx context.Context, descriptor v1.Descripto
 	platforms := map[string]bool{}
 	if descriptor.MediaType.IsIndex() {
 		for _, child := range manifest.Manifests {
-			items, err := a.ociPlatforms(ctx, child, visited)
+			items, err := a.ociPlatforms(ctx, child, visited, candidates)
 			if err != nil {
 				return nil, err
 			}
@@ -261,6 +265,13 @@ func (a *imageArchive) ociPlatforms(ctx context.Context, descriptor v1.Descripto
 			return nil, err
 		}
 		platforms[config.OS+"/"+config.Architecture+platformVariant(config.Variant)] = true
+		if config.OS != "" && config.OS != "unknown" && config.Architecture != "" && config.Architecture != "unknown" {
+			image := tarball.Descriptor{Config: "blobs/sha256/" + manifest.Config.Digest.Hex, Layers: make([]string, 0, len(manifest.Layers))}
+			for _, layer := range manifest.Layers {
+				image.Layers = append(image.Layers, "blobs/sha256/"+layer.Digest.Hex)
+			}
+			*candidates = append(*candidates, image)
+		}
 	} else {
 		return nil, userErrorParams("errors.imageExport.importUnsupportedMediaType", map[string]any{"type": string(descriptor.MediaType)})
 	}
@@ -728,6 +739,58 @@ func (r imageContextReader) Read(buffer []byte) (int, error) {
 	return r.Reader.Read(buffer)
 }
 
+// OCI 索引负责保留完整的平台列表，经典 Docker 需要独立的 manifest.json。
+func (a *imageArchive) ociDockerManifest(ctx context.Context, entries []ImageImportEntry) (tarball.Manifest, error) {
+	var original tarball.Manifest
+	if _, exists := a.members["manifest.json"]; exists {
+		if err := a.readJSON("manifest.json", &original); err != nil {
+			return nil, err
+		}
+	}
+	result := make(tarball.Manifest, 0, len(entries))
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		images := a.ociDockerCandidates[entry.Image]
+		var selected tarball.Descriptor
+		if len(images) == 1 {
+			selected = images[0]
+		} else {
+			// 原兼容清单记录了导出器为经典 Docker 选中的平台。
+			byConfig := make(map[string]tarball.Descriptor, len(images))
+			for _, image := range images {
+				byConfig[image.Config] = image
+			}
+			matches := make(map[string]tarball.Descriptor)
+			reference := a.entries[entry.Image].Reference
+			for _, candidate := range original {
+				image, exists := byConfig[path.Clean(candidate.Config)]
+				if !exists {
+					continue
+				}
+				if slices.ContainsFunc(candidate.RepoTags, func(tag string) bool { return familiarImportReference(tag) == reference }) {
+					selected = image
+					break
+				}
+				matches[image.Config] = image
+			}
+			if selected.Config == "" && len(matches) == 1 {
+				for _, image := range matches {
+					selected = image
+				}
+			}
+		}
+		if selected.Config == "" {
+			// 经典 Docker 的单个标签只能指向一个平台。没有明确选择时保留 OCI 加载路径。
+			return nil, nil
+		}
+		selected.RepoTags = []string{entry.Target}
+		result = append(result, selected)
+	}
+	return result, nil
+}
+
 func (a *imageArchive) writeRenamedTar(ctx context.Context, filename string, entries []ImageImportEntry) (retErr error) {
 	metadataName, metadata, err := a.renamedMetadata(entries)
 	if err != nil {
@@ -740,6 +803,24 @@ func (a *imageArchive) writeRenamedTar(ctx context.Context, filename string, ent
 	defer func() { retErr = errors.Join(retErr, output.Close()) }()
 	writer := tar.NewWriter(output)
 	defer func() { retErr = errors.Join(retErr, writer.Close()) }()
+	if a.oci {
+		manifest, err := a.ociDockerManifest(ctx, entries)
+		if err != nil {
+			return err
+		}
+		if len(manifest) > 0 {
+			data, err := json.Marshal(manifest)
+			if err != nil {
+				return err
+			}
+			if err := writer.WriteHeader(&tar.Header{Name: "manifest.json", Mode: 0o600, Size: int64(len(data))}); err != nil {
+				return err
+			}
+			if _, err := writer.Write(data); err != nil {
+				return err
+			}
+		}
+	}
 	keys := make([]string, 0, len(a.members))
 	for key := range a.members {
 		keys = append(keys, key)
@@ -749,7 +830,7 @@ func (a *imageArchive) writeRenamedTar(ctx context.Context, filename string, ent
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// OCI 是权威入口；移除兼容 manifest，防止 Docker 再按旧引用加载。
+		// 只输出已重写的元数据，防止 Docker 按旧引用加载。
 		if key == "repositories" || (a.oci && key == "manifest.json") {
 			continue
 		}

@@ -78,7 +78,7 @@ func importTestOCITar(t *testing.T, index v1.ImageIndex, reference string) strin
 	return importTestOCITarWithAnnotations(t, index, map[string]string{"org.opencontainers.image.ref.name": reference, "io.containerd.image.name": reference})
 }
 
-func importTestOCITarWithAnnotations(t *testing.T, index v1.ImageIndex, annotations map[string]string) string {
+func importTestOCITarWithAnnotations(t *testing.T, index v1.ImageIndex, annotations map[string]string, compatibility ...tarball.Descriptor) string {
 	t.Helper()
 	dir := t.TempDir()
 	l, err := layout.Write(dir, empty.Index)
@@ -94,6 +94,18 @@ func importTestOCITarWithAnnotations(t *testing.T, index v1.ImageIndex, annotati
 		t.Fatal(err)
 	}
 	writer := tar.NewWriter(file)
+	if len(compatibility) > 0 {
+		manifest, err := json.Marshal(compatibility)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.WriteHeader(&tar.Header{Name: "manifest.json", Size: int64(len(manifest)), Mode: 0o600}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write(manifest); err != nil {
+			t.Fatal(err)
+		}
+	}
 	err = filepath.WalkDir(dir, func(filename string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -183,6 +195,109 @@ func archiveTestEntries(t *testing.T, filename string) []ImageImportEntry {
 	}
 	defer a.file.Close()
 	return a.entries
+}
+
+func TestImageImportWritesDockerManifestForOCI(t *testing.T) {
+	ctx := context.Background()
+	image := importTestImage(t, "arm64", 20)
+	index := mutate.AppendManifests(empty.Index, mutate.IndexAddendum{Add: image})
+	filename := importTestOCITar(t, index, "example:old")
+	a, err := readImageArchive(ctx, filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.file.Close()
+	entries := a.entries
+	entries[0].Target = "example:renamed"
+	output := filepath.Join(t.TempDir(), "load.tar")
+	if err := a.writeRenamedTar(ctx, output, entries); err != nil {
+		t.Fatal(err)
+	}
+	oci := archiveTestEntries(t, output)
+	if len(oci) != 1 || oci[0].Target != entries[0].Target {
+		t.Fatalf("OCI 索引未使用确认后的标签: %+v", oci)
+	}
+	docker, err := tarball.LoadManifest(func() (io.ReadCloser, error) { return os.Open(output) })
+	if err != nil {
+		t.Fatalf("经典 Docker 缺少兼容清单: %v", err)
+	}
+	if len(docker) != 1 || !reflect.DeepEqual(docker[0].RepoTags, []string{entries[0].Target}) {
+		t.Fatalf("Docker 兼容清单未使用确认后的标签: %+v", docker)
+	}
+	tag, err := name.NewTag(entries[0].Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := tarball.ImageFromPath(output, &tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := loaded.ConfigFile()
+	if err != nil || config.Architecture != "arm64" {
+		t.Fatalf("Docker 兼容清单引用的配置不正确: %v, %v", config, err)
+	}
+	layers, err := loaded.Layers()
+	if err != nil || len(layers) != 1 {
+		t.Fatalf("Docker 兼容清单引用的镜像层不正确: %v, %v", layers, err)
+	}
+	reader, err := layers[0].Uncompressed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImageImportKeepsDockerCompatibilityPlatform(t *testing.T) {
+	ctx := context.Background()
+	index := importTestIndex(t, 20)
+	indexManifest, err := index.IndexManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	arm64, err := index.Image(indexManifest.Manifests[0].Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherConfig, err := arm64.ConfigName()
+	if err != nil {
+		t.Fatal(err)
+	}
+	amd64, err := index.Image(indexManifest.Manifests[1].Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := amd64.ConfigName()
+	if err != nil {
+		t.Fatal(err)
+	}
+	annotations := map[string]string{"org.opencontainers.image.ref.name": "example:old"}
+	filename := importTestOCITarWithAnnotations(t, index, annotations,
+		tarball.Descriptor{Config: "blobs/sha256/" + otherConfig.Hex, RepoTags: []string{"example:other"}},
+		tarball.Descriptor{Config: "blobs/sha256/" + config.Hex, RepoTags: []string{"docker.io/library/example:old"}})
+	a, err := readImageArchive(ctx, filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.file.Close()
+	a.entries[0].Target = "example:new"
+	output := filepath.Join(t.TempDir(), "load.tar")
+	if err := a.writeRenamedTar(ctx, output, a.entries); err != nil {
+		t.Fatal(err)
+	}
+	oci := archiveTestEntries(t, output)
+	if len(oci) != 1 || !reflect.DeepEqual(oci[0].Platforms, []string{"linux/amd64", "linux/arm64"}) {
+		t.Fatalf("OCI 索引丢失平台: %+v", oci)
+	}
+	docker, err := tarball.LoadManifest(func() (io.ReadCloser, error) { return os.Open(output) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(docker) != 1 || docker[0].Config != "blobs/sha256/"+config.Hex || !reflect.DeepEqual(docker[0].RepoTags, []string{"example:new"}) {
+		t.Fatalf("Docker 兼容清单的架构或名称不正确: %+v", docker)
+	}
 }
 
 func TestImageImportPreviewAndLocalRename(t *testing.T) {
