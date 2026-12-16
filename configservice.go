@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -151,12 +154,13 @@ type ImageSource struct {
 	SSHKeyPassphrase  string `json:"-"`
 	// SSHJump 是已展开的跳板机链（最外层在前），连接时先经这些主机转发。
 	SSHJump           []SSHConnection `json:"-"`
-	RegistryURL       string          `json:"registryURL"`
-	RegistryUsername  string          `json:"registryUsername"`
-	RegistryPassword  string          `json:"registryPassword"`
-	RegistryTransport string          `json:"registryTransport"`
-	RegistryCAPath    string          `json:"registryCAPath"`
-	RegistryCAPEM     string          `json:"registryCAPEM"`
+	RegistryURL          string          `json:"registryURL"`
+	RegistryUsername     string          `json:"registryUsername"`
+	RegistryPassword     string          `json:"registryPassword"`
+	RegistryTransport    string          `json:"registryTransport"`
+	RegistryCAPath       string          `json:"registryCAPath"`
+	RegistryCAPEM        string          `json:"registryCAPEM"`
+	RegistryRepositories []string        `json:"registryRepositories,omitempty"`
 	// transportInferred 标记由镜像引用反推、没有用户声明传输模式的来源。
 	// 这类来源不强制 scheme，交给库先试 https、失败再回退 http。
 	transportInferred bool
@@ -450,6 +454,7 @@ func normalizeImageSource(
 		source.RegistryTransport = ""
 		source.RegistryCAPath = ""
 		source.RegistryCAPEM = ""
+		source.RegistryRepositories = nil
 		source.DockerCommand = ""
 		source.SudoPassword = ""
 		if hasLocal != nil {
@@ -497,6 +502,7 @@ func normalizeImageSource(
 			source.RegistryTransport = ""
 			source.RegistryCAPath = ""
 			source.RegistryCAPEM = ""
+			source.RegistryRepositories = nil
 			break
 		}
 		// SSH 来源必须引用 SSHProfiles；未绑定配置的来源不保留。
@@ -539,6 +545,7 @@ func normalizeImageSource(
 		source.RegistryTransport = ""
 		source.RegistryCAPath = ""
 		source.RegistryCAPEM = ""
+		source.RegistryRepositories = nil
 	case "registry":
 		if source.ID == localImageSourceID {
 			return ImageSource{}, userError("errors.config.registryImageSourceIDForbiddenLocal")
@@ -586,6 +593,11 @@ func normalizeImageSource(
 		} else if err := validateRegistryCustomCA(source); err != nil {
 			return ImageSource{}, err
 		}
+		repositories, err := normalizeRegistryRepositories(source)
+		if err != nil {
+			return ImageSource{}, err
+		}
+		source.RegistryRepositories = repositories
 		source.SSHHost = ""
 		source.SSHPort = 0
 		source.SSHUsername = ""
@@ -601,6 +613,38 @@ func normalizeImageSource(
 	}
 	seen[source.ID] = true
 	return source, nil
+}
+
+func normalizeRegistryRepositories(source ImageSource) ([]string, error) {
+	if len(source.RegistryRepositories) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(source.RegistryRepositories))
+	result := make([]string, 0, len(source.RegistryRepositories))
+	for _, raw := range source.RegistryRepositories {
+		repo := strings.Trim(strings.TrimSpace(raw), "/")
+		if repo == "" {
+			continue
+		}
+		if strings.ContainsAny(repo, ":@ \t\r\n\x00") {
+			return nil, userErrorParams("errors.config.registryRepositoryInvalid", map[string]any{"repository": repo})
+		}
+		if _, err := registryRepository(source, repo); err != nil {
+			return nil, userErrorParams("errors.config.registryRepositoryInvalid", map[string]any{"repository": repo})
+		}
+		if seen[repo] {
+			continue
+		}
+		if len(result) >= maxRegistryRepositories {
+			return nil, userError("errors.image.registryRepositoryLimitExceeded")
+		}
+		seen[repo] = true
+		result = append(result, repo)
+	}
+	if len(result) == 0 {
+		return nil, nil
+	}
+	return result, nil
 }
 
 // sshProfileNameMap 建立 SSH 配置 ID 到名称的映射，供镜像来源默认名称使用。
@@ -1011,7 +1055,15 @@ func NewConfigService() *ConfigService {
 	cfg := defaultConfig()
 	path := configPath()
 	if b, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(b, &cfg)
+		if unmarshalErr := json.Unmarshal(b, &cfg); unmarshalErr != nil {
+			backupPath := fmt.Sprintf("%s.corrupt-%s", path, time.Now().Format("20060102150405"))
+			if writeErr := writeConfigAtomically(backupPath, b); writeErr != nil {
+				log.Printf("[config] failed to parse %s (%v); backup failed (%v)", path, unmarshalErr, writeErr)
+			} else {
+				log.Printf("[config] failed to parse %s (%v); backed up to %s", path, unmarshalErr, backupPath)
+			}
+			cfg = defaultConfig()
+		}
 	}
 	cfg = normalizeConfig(cfg)
 	return &ConfigService{path: path, cfg: cfg}
@@ -1019,7 +1071,37 @@ func NewConfigService() *ConfigService {
 
 func (s *ConfigService) ServiceName() string { return "ConfigService" }
 func (s *ConfigService) GetAppName() string  { return appName }
-func (s *ConfigService) Get() Config         { s.mu.Lock(); defer s.mu.Unlock(); return s.cfg }
+func (s *ConfigService) Get() Config {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cloneConfig(s.cfg)
+}
+
+func cloneConfig(cfg Config) Config {
+	cfg.TrayMatchTools = slices.Clone(cfg.TrayMatchTools)
+	cfg.SidebarTools = slices.Clone(cfg.SidebarTools)
+	cfg.TimeResultOrder = slices.Clone(cfg.TimeResultOrder)
+	cfg.HiddenTimeResults = slices.Clone(cfg.HiddenTimeResults)
+	cfg.NtpServers = slices.Clone(cfg.NtpServers)
+	cfg.NetworkTestSources = slices.Clone(cfg.NetworkTestSources)
+	cfg.TextGeneratorSources = slices.Clone(cfg.TextGeneratorSources)
+	cfg.ImageSources = slices.Clone(cfg.ImageSources)
+	cfg.SSHProfiles = slices.Clone(cfg.SSHProfiles)
+	cfg.FileSources = slices.Clone(cfg.FileSources)
+	cfg.ServiceTargets = slices.Clone(cfg.ServiceTargets)
+	cfg.PortSources = slices.Clone(cfg.PortSources)
+	cfg.PortForwardSources = slices.Clone(cfg.PortForwardSources)
+	cfg.PortForwards = slices.Clone(cfg.PortForwards)
+	cfg.PortColumnWidths.Forwards = slices.Clone(cfg.PortColumnWidths.Forwards)
+	if cfg.PortColumnWidths.Ports != nil {
+		ports := make(map[string][]int, len(cfg.PortColumnWidths.Ports))
+		for k, v := range cfg.PortColumnWidths.Ports {
+			ports[k] = slices.Clone(v)
+		}
+		cfg.PortColumnWidths.Ports = ports
+	}
+	return cfg
+}
 
 // GetNetworkTestSettings 返回网络测试工具保存的配置。
 func (s *ConfigService) GetNetworkTestSettings() NetworkTestSettings {

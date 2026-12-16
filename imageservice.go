@@ -10,11 +10,15 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 )
 
 const (
@@ -456,8 +460,9 @@ func imageSourceFingerprint(source ImageSource, cliPath string) string {
 		DockerCommand string `json:"dockerCommand,omitempty"`
 		SudoPassword  string `json:"sudoPassword,omitempty"`
 		Transport     string `json:"transport,omitempty"`
-		CAPath        string `json:"caPath,omitempty"`
-		CAPEM         string `json:"caPEM,omitempty"`
+		CAPath        string   `json:"caPath,omitempty"`
+		CAPEM         string   `json:"caPEM,omitempty"`
+		Repositories  []string `json:"repositories,omitempty"`
 	}{Kind: source.Kind, CLI: cliPath}
 	switch source.Kind {
 	case "registry":
@@ -469,6 +474,7 @@ func imageSourceFingerprint(source ImageSource, cliPath string) string {
 		value.Transport = mode
 		value.CAPath = source.RegistryCAPath
 		value.CAPEM = source.RegistryCAPEM
+		value.Repositories = source.RegistryRepositories
 	case "ssh":
 		value.Host, value.Port, value.Username = source.SSHHost, source.SSHPort, source.SSHUsername
 		value.Password, value.KeyPath = source.SSHPassword, source.SSHPrivateKeyPath
@@ -832,29 +838,84 @@ func (s *ImageService) pingRegistry(ctx context.Context, source ImageSource) err
 	if source.RegistryUsername != "" {
 		request.SetBasicAuth(source.RegistryUsername, source.RegistryPassword)
 	}
-	transport, err := s.registryRoundTripper(source)
+	baseTransport, err := s.registryRoundTripper(source)
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Transport: &limitedRegistryTransport{base: transport}}
+	limited := &limitedRegistryTransport{base: baseTransport}
+	client := &http.Client{Transport: limited}
 	response, err := client.Do(request)
 	if err != nil {
+		return registryTransportError(err, "errors.image.registryUnreachable", source)
+	}
+	response.Body.Close()
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		return nil
+	}
+	// 主流云厂商与 Harbor 等仓库在 /v2/ 上使用 Bearer Token 质询，需按 WWW-Authenticate 换取令牌后再探测。
+	if response.StatusCode == http.StatusUnauthorized && hasBearerAuthChallenge(response.Header.Values("WWW-Authenticate")) {
+		return pingRegistryBearer(ctx, source, parsed, limited)
+	}
+	return registryStatusError(response.StatusCode, source.RegistryUsername != "")
+}
+
+func pingRegistryBearer(ctx context.Context, source ImageSource, parsed *url.URL, base http.RoundTripper) error {
+	reg, err := registryEndpoint(source)
+	if err != nil {
+		return err
+	}
+	var auth authn.Authenticator = authn.Anonymous
+	if source.RegistryUsername != "" {
+		auth = &authn.Basic{Username: source.RegistryUsername, Password: source.RegistryPassword}
+	}
+	authedTransport, err := transport.NewWithContext(ctx, reg, auth, base, nil)
+	if err != nil {
+		var transportErr *transport.Error
+		if errors.As(err, &transportErr) {
+			return registryStatusError(transportErr.StatusCode, source.RegistryUsername != "")
+		}
+		return registryTransportError(err, "errors.image.registryUnreachable", source)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String()+"/v2/", nil)
+	if err != nil {
+		return userError("errors.image.registryRequestCreateFailed")
+	}
+	response, err := (&http.Client{Transport: authedTransport}).Do(request)
+	if err != nil {
+		var transportErr *transport.Error
+		if errors.As(err, &transportErr) {
+			return registryStatusError(transportErr.StatusCode, source.RegistryUsername != "")
+		}
 		return registryTransportError(err, "errors.image.registryUnreachable", source)
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		return nil
 	}
-	if response.StatusCode == http.StatusUnauthorized {
-		if source.RegistryUsername == "" {
+	return registryStatusError(response.StatusCode, source.RegistryUsername != "")
+}
+
+func hasBearerAuthChallenge(headers []string) bool {
+	for _, header := range headers {
+		trimmed := strings.ToLower(strings.TrimSpace(header))
+		if trimmed == "bearer" || strings.HasPrefix(trimmed, "bearer ") {
+			return true
+		}
+	}
+	return false
+}
+
+func registryStatusError(statusCode int, hasUsername bool) error {
+	if statusCode == http.StatusUnauthorized {
+		if !hasUsername {
 			return userError("errors.image.registryAuthRequired")
 		}
 		return userError("errors.image.registryAuthFailed")
 	}
-	if response.StatusCode == http.StatusForbidden {
+	if statusCode == http.StatusForbidden {
 		return userError("errors.image.registryForbidden")
 	}
-	return userErrorParams("errors.image.registryProbeFailed", map[string]any{"status": response.StatusCode})
+	return userErrorParams("errors.image.registryProbeFailed", map[string]any{"status": statusCode})
 }
 
 type dockerImageListJSON struct {

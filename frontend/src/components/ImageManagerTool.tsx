@@ -82,6 +82,7 @@ import {
   isNamedImageRow,
   LOCAL_SOURCE,
   LOCAL_SOURCE_ID,
+  parseRegistryRepositories,
   renameFormHasInput,
   resolveContentViewState,
   resolveSources,
@@ -570,12 +571,17 @@ export default function ImageManagerTool({
 
   const sourceCandidate = (draft: SourceDraft, id?: string) => {
     const kind = draft.kind as 'ssh' | 'registry';
+    const registryRepositories =
+      draft.registryRepositoriesText !== undefined
+        ? parseRegistryRepositories(draft.registryRepositoriesText)
+        : draft.registryRepositories;
     return bindingSource({
       ...draft,
       id: id || draft.id?.trim() || `${kind}:connection-test`,
       kind,
       name: draft.name?.trim() ?? '',
       sshProfileID: draft.sshProfileID?.trim() ?? '',
+      registryRepositories,
     } as ManagedImageSource);
   };
 
@@ -2339,7 +2345,12 @@ export default function ImageManagerTool({
           dockerCommand: '',
           sudoPassword: '',
         })}
-        toDraft={(item) => ({ ...(item as ManagedImageSource) }) as SourceDraft}
+        toDraft={(item) =>
+          ({
+            ...(item as ManagedImageSource),
+            registryRepositoriesText: (item.registryRepositories ?? []).join('\n'),
+          }) as SourceDraft
+        }
         commitDraft={async (draft, previous) => {
           const kind = draft.kind as 'ssh' | 'registry';
           if (kind === 'ssh' && !draft.sshProfileID?.trim())
@@ -2394,6 +2405,8 @@ export default function ImageManagerTool({
                       registryTransport: '',
                       registryCAPath: '',
                       registryCAPEM: '',
+                      registryRepositories: [],
+                      registryRepositoriesText: '',
                       dockerCommand: draft.dockerCommand ?? '',
                     })
                   }
@@ -2507,6 +2520,20 @@ export default function ImageManagerTool({
                       }
                     />
                   </div>
+                </div>
+                <div className="grid gap-1.5">
+                  <Label>{t('imageManagerTool.registryRepositories')}</Label>
+                  <Textarea
+                    rows={3}
+                    value={draft.registryRepositoriesText ?? ''}
+                    placeholder={t('imageManagerTool.registryRepositoriesPlaceholder')}
+                    onChange={(event) =>
+                      setDraft({ ...draft, registryRepositoriesText: event.target.value })
+                    }
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {t('imageManagerTool.registryRepositoriesHint')}
+                  </p>
                 </div>
               </>
             )}

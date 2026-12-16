@@ -478,6 +478,7 @@ export interface ImageSource {
     "registryTransport": string;
     "registryCAPath": string;
     "registryCAPEM": string;
+    "registryRepositories"?: string[] | null;
 }
 
 export interface ImageTask {

@@ -19,6 +19,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
 func TestParseSSHConfigHosts(t *testing.T) {
@@ -834,6 +837,121 @@ func TestImageSourceConnectionTestsRegistryDraft(t *testing.T) {
 	}
 	if got := config.Get().ImageSources; len(got) != 1 || got[0].ID != localImageSourceID {
 		t.Fatalf("连接测试不应写入配置: %#v", got)
+	}
+}
+
+func TestImageSourceConnectionTestsRegistryBearerAuth(t *testing.T) {
+	var serverURL string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/":
+			if r.Header.Get("Authorization") == "Bearer valid-token" {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="%s/service/token",service="ccs"`, serverURL))
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/service/token":
+			username, password, ok := r.BasicAuth()
+			if !ok || username != "1620270093" || password != "secret-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token":"valid-token"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	defer server.Client().CloseIdleConnections()
+	serverURL = server.URL
+
+	config := &ConfigService{cfg: normalizeConfig(defaultConfig())}
+	service := NewImageService(config)
+	defer service.shutdown()
+	service.registryTransport = server.Client().Transport
+
+	if err := service.TestImageSourceConnection(ImageSource{
+		ID:               "registry:connection-test",
+		Kind:             "registry",
+		RegistryURL:      server.URL,
+		RegistryUsername: "1620270093",
+		RegistryPassword: "secret-token",
+	}); err != nil {
+		t.Fatalf("Bearer 认证 Registry 连接测试失败: %v", err)
+	}
+
+	wrongErr := service.TestImageSourceConnection(ImageSource{
+		ID:               "registry:connection-test",
+		Kind:             "registry",
+		RegistryURL:      server.URL,
+		RegistryUsername: "1620270093",
+		RegistryPassword: "wrong-password",
+	})
+	if wrongErr == nil || localizedErrorKey(wrongErr) != "errors.image.registryAuthFailed" {
+		t.Fatalf("错误 Bearer 凭据应返回认证失败，实际为 %v", wrongErr)
+	}
+
+	anonErr := service.TestImageSourceConnection(ImageSource{
+		ID:          "registry:connection-test",
+		Kind:        "registry",
+		RegistryURL: server.URL,
+	})
+	if anonErr == nil || localizedErrorKey(anonErr) != "errors.image.registryAuthRequired" {
+		t.Fatalf("未提供凭据应返回需要认证，实际为 %v", anonErr)
+	}
+}
+
+func TestRegistryConfiguredRepositoriesSkipCatalog(t *testing.T) {
+	inner := importTestRegistry(t, "", "", nil)
+	catalogCalled := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/_catalog" {
+			catalogCalled = true
+			http.Error(w, "catalog disabled", http.StatusNotFound)
+			return
+		}
+		inner.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+
+	ref, err := name.ParseReference(strings.TrimPrefix(server.URL, "http://") + "/ns/app:v1")
+	if err != nil {
+		t.Fatalf("解析测试镜像引用失败: %v", err)
+	}
+	if err := remote.Write(ref, importTestImage(t, "amd64", 64)); err != nil {
+		t.Fatalf("写入测试镜像失败: %v", err)
+	}
+
+	source := ImageSource{
+		ID:                   "registry:configured-repos",
+		Name:                 "腾讯云 CCR",
+		Kind:                 "registry",
+		RegistryURL:          server.URL,
+		RegistryTransport:    "plaintext",
+		RegistryRepositories: []string{" /ns/app/ ", "ns/app"},
+	}
+	config := &ConfigService{
+		path: filepath.Join(t.TempDir(), "config.json"),
+		cfg:  normalizeConfig(Config{ImageSources: []ImageSource{source}}),
+	}
+	normalized := config.Get().ImageSources[1]
+	if len(normalized.RegistryRepositories) != 1 || normalized.RegistryRepositories[0] != "ns/app" {
+		t.Fatalf("指定仓库规范化异常: %#v", normalized.RegistryRepositories)
+	}
+
+	service := NewImageService(config)
+	defer service.shutdown()
+	images, err := service.ListDockerImages(source.ID)
+	if err != nil {
+		t.Fatalf("指定仓库拉取镜像列表失败: %v", err)
+	}
+	if catalogCalled {
+		t.Fatalf("配置了指定仓库时不应调用 /v2/_catalog")
+	}
+	if len(images) == 0 {
+		t.Fatalf("期望返回指定仓库的镜像，实际为空")
 	}
 }
 

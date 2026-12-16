@@ -244,29 +244,33 @@ func (s *ImageService) listRegistryImages(sourceID string, source ImageSource, t
 	if err != nil {
 		return nil, userErrorCause("errors.image.registryClientCreateFailed", redactRegistryError(err, source))
 	}
-	const pageSize = 1000
-	repositories := make([]string, 0)
-	last := ""
-	for len(repositories) < maxRegistryRepositories {
-		page, err := remote.CatalogPage(registry, last, pageSize, options...)
-		if err != nil {
-			return nil, userErrorCause("errors.image.registryCatalogFailed", redactRegistryError(err, source))
+	var repositories []string
+	if len(source.RegistryRepositories) > 0 {
+		repositories = append(repositories, source.RegistryRepositories...)
+	} else {
+		const pageSize = 1000
+		last := ""
+		for len(repositories) < maxRegistryRepositories {
+			page, err := remote.CatalogPage(registry, last, pageSize, options...)
+			if err != nil {
+				return nil, userErrorCause("errors.image.registryCatalogFailed", redactRegistryError(err, source))
+			}
+			if len(page) == 0 || len(page) > pageSize {
+				break
+			}
+			repositories = append(repositories, page...)
+			if len(page) < pageSize {
+				break
+			}
+			next := page[len(page)-1]
+			if next == last {
+				return nil, userError("errors.image.registryCatalogPageStuck")
+			}
+			last = next
 		}
-		if len(page) == 0 || len(page) > pageSize {
-			break
+		if len(repositories) >= maxRegistryRepositories {
+			return nil, userError("errors.image.registryRepositoryLimitExceeded")
 		}
-		repositories = append(repositories, page...)
-		if len(page) < pageSize {
-			break
-		}
-		next := page[len(page)-1]
-		if next == last {
-			return nil, userError("errors.image.registryCatalogPageStuck")
-		}
-		last = next
-	}
-	if len(repositories) >= maxRegistryRepositories {
-		return nil, userError("errors.image.registryRepositoryLimitExceeded")
 	}
 	byID := make(map[string]int)
 	images := make([]DockerImage, 0)

@@ -879,6 +879,16 @@ func (s *ImageService) scanRegistryFlow(ctx context.Context, worker *watchWorker
 		}()
 	}
 	scanErr := func() error {
+		if len(source.RegistryRepositories) > 0 {
+			for _, repositoryName := range source.RegistryRepositories {
+				select {
+				case <-scanCtx.Done():
+					return scanCtx.Err()
+				case repoJobs <- repositoryName:
+				}
+			}
+			return nil
+		}
 		const pageSize = 100
 		last := ""
 		discovered := 0

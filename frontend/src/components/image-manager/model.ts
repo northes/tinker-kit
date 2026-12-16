@@ -32,6 +32,7 @@ export type ManagedImageSource = Omit<
   | 'registryTransport'
   | 'registryCAPath'
   | 'registryCAPEM'
+  | 'registryRepositories'
 > & {
   sshProfileID?: string;
   dockerCommand?: string;
@@ -42,11 +43,23 @@ export type ManagedImageSource = Omit<
   registryTransport?: string;
   registryCAPath?: string;
   registryCAPEM?: string;
+  registryRepositories?: string[];
   capabilities?: { canDelete?: boolean; canPush?: boolean };
 };
 
 export type SourceDraft = Partial<ManagedImageSource> &
-  Pick<ManagedImageSource, 'name' | 'kind'> & { id?: string };
+  Pick<ManagedImageSource, 'name' | 'kind'> & {
+    id?: string;
+    registryRepositoriesText?: string;
+  };
+
+export function parseRegistryRepositories(text: string | undefined) {
+  if (!text) return [];
+  return text
+    .split(/[\n,]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
 
 type WatchEventKind = 'snapshot' | 'create' | 'update' | 'delete';
 
@@ -238,6 +251,7 @@ export function bindingSource(source: ManagedImageSource): ImageSource {
     registryTransport,
     registryCAPath: customCA ? (source.registryCAPath?.trim() ?? '') : '',
     registryCAPEM: customCA ? (source.registryCAPEM?.trim() ?? '') : '',
+    registryRepositories: registry ? (source.registryRepositories ?? []) : [],
   } as ImageSource;
 }
 
