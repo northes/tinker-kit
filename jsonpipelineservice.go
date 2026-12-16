@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"tinkerkit/internal/jsonpipeline"
 )
 
 const (
@@ -19,6 +22,14 @@ const (
 	jsonPipelineTablePageLimit  = 200
 	jsonPipelineCompletionLimit = 100
 )
+
+// 以下类型别名保持 Wails 导出签名与 frontend/bindings 完全一致。
+type PipelineItem = jsonpipeline.PipelineItem
+type PipelineError = jsonpipeline.PipelineError
+type CompletionOption = jsonpipeline.CompletionOption
+
+// jsonWriteSink 供 jsonvalue.go 复用子包的流式写入接口。
+type jsonWriteSink = jsonpipeline.WriteSink
 
 // PipelinePair 是文档版本与流水线版本的组合，结果必须精确匹配它。
 type PipelinePair struct {
@@ -114,11 +125,140 @@ type PipelineTablePage struct {
 	Invalid    bool     `json:"invalid"`
 }
 
+// jsonValueNode 与 jsonValueCodec 将 package main 的 *JSONValue 适配为 jsonpipeline.Value/Codec。
+type jsonValueNode struct {
+	v *JSONValue
+}
+
+func wrapJSONValue(v *JSONValue) jsonpipeline.Value {
+	if v == nil {
+		return nil
+	}
+	return &jsonValueNode{v: v}
+}
+
+func unwrapJSONValue(v jsonpipeline.Value) *JSONValue {
+	if v == nil {
+		return nil
+	}
+	if node, ok := v.(*jsonValueNode); ok {
+		return node.v
+	}
+	return nil
+}
+
+func (n *jsonValueNode) Kind() jsonpipeline.Kind {
+	if n == nil || n.v == nil {
+		return jsonpipeline.KindNull
+	}
+	switch n.v.Kind {
+	case JSONBool:
+		return jsonpipeline.KindBool
+	case JSONNumber:
+		return jsonpipeline.KindNumber
+	case JSONString:
+		return jsonpipeline.KindString
+	case JSONArray:
+		return jsonpipeline.KindArray
+	case JSONObject:
+		return jsonpipeline.KindObject
+	default:
+		return jsonpipeline.KindNull
+	}
+}
+
+func (n *jsonValueNode) Bool() bool   { return n.v.Bool }
+func (n *jsonValueNode) Num() float64 { return n.v.Num }
+func (n *jsonValueNode) Str() string  { return n.v.Str }
+func (n *jsonValueNode) IsObject() bool {
+	return n != nil && n.v.IsObject()
+}
+func (n *jsonValueNode) IsArray() bool {
+	return n != nil && n.v.IsArray()
+}
+func (n *jsonValueNode) IsScalar() bool {
+	return n != nil && n.v.IsScalar()
+}
+
+func (n *jsonValueNode) Arr() []jsonpipeline.Value {
+	arr := make([]jsonpipeline.Value, len(n.v.Arr))
+	for i, item := range n.v.Arr {
+		arr[i] = wrapJSONValue(item)
+	}
+	return arr
+}
+
+func (n *jsonValueNode) Obj() []jsonpipeline.Member {
+	obj := make([]jsonpipeline.Member, len(n.v.Obj))
+	for i, member := range n.v.Obj {
+		obj[i] = jsonpipeline.Member{
+			Key:   member.Key,
+			Value: wrapJSONValue(member.Value),
+		}
+	}
+	return obj
+}
+
+func (n *jsonValueNode) Member(key string) (jsonpipeline.Value, bool) {
+	child, ok := n.v.member(key)
+	if !ok {
+		return nil, false
+	}
+	return wrapJSONValue(child), true
+}
+
+func (n *jsonValueNode) SetMember(key string, value jsonpipeline.Value) jsonpipeline.Value {
+	return wrapJSONValue(n.v.setMember(key, unwrapJSONValue(value)))
+}
+
+type jsonValueCodec struct{}
+
+func (jsonValueCodec) ParseLoose(source string) (jsonpipeline.Value, error) {
+	v, err := ParseJSONLoose(source)
+	if err != nil {
+		return nil, err
+	}
+	return wrapJSONValue(v), nil
+}
+
+func (jsonValueCodec) Stringify(value jsonpipeline.Value, indent string) string {
+	return StringifyJSON(unwrapJSONValue(value), indent)
+}
+
+func (jsonValueCodec) WriteJSON(sink jsonpipeline.WriteSink, value jsonpipeline.Value, indent string, depth int) {
+	writeJSONValue(sink, unwrapJSONValue(value), indent, depth)
+}
+
+func (jsonValueCodec) NewArray(items []jsonpipeline.Value) jsonpipeline.Value {
+	raw := make([]*JSONValue, len(items))
+	for i, item := range items {
+		raw[i] = unwrapJSONValue(item)
+	}
+	return wrapJSONValue(newJSONArray(raw))
+}
+
+func (jsonValueCodec) NewObject(members []jsonpipeline.Member) jsonpipeline.Value {
+	raw := make([]JSONMember, len(members))
+	for i, member := range members {
+		raw[i] = JSONMember{
+			Key:   member.Key,
+			Value: unwrapJSONValue(member.Value),
+		}
+	}
+	return wrapJSONValue(newJSONObject(raw))
+}
+
+func (jsonValueCodec) NewString(value string) jsonpipeline.Value {
+	return wrapJSONValue(newJSONString(value))
+}
+
+var defaultPipelineCodec = jsonValueCodec{}
+
 type pipelineResult struct {
 	id        string
 	sessionID string
 	pair      PipelinePair
-	run       *pipelineRun
+	run       *jsonpipeline.Run
 	textMu    sync.Mutex
 	text      string
 	textReady bool
@@ -132,10 +272,10 @@ type pipelineSession struct {
 	docID        uint64
 	pipelineID   uint64
 	source       string
-	doc          *JSONValue
+	doc          jsonpipeline.Value
 	docError     *PipelineError
 	items        []PipelineItem
-	run          *pipelineRun
+	run          *jsonpipeline.Run
 	cancel       context.CancelFunc
 	results      map[string]*pipelineResult
 	resultOrder  []string
@@ -147,6 +287,7 @@ type pipelineSession struct {
 type JSONPipelineService struct {
 	mu       sync.Mutex
 	sessions map[string]*pipelineSession
+	engine   *jsonpipeline.Engine
 	ctx      context.Context
 	cancel   context.CancelFunc
 	emit     func(string, any)
@@ -157,6 +298,7 @@ func NewJSONPipelineService() *JSONPipelineService {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &JSONPipelineService{
 		sessions: map[string]*pipelineSession{},
+		engine:   jsonpipeline.NewEngine(defaultPipelineCodec),
 		ctx:      ctx,
 		cancel:   cancel,
 	}
@@ -263,9 +405,9 @@ func (s *JSONPipelineService) UpdatePipelineState(req UpdatePipelineStateRequest
 		session.mu.Unlock()
 		return result
 	}
-	normalized := normalizePipelineItems(req.Pipeline)
+	normalized := jsonpipeline.NormalizePipelineItems(req.Pipeline)
 	sourceChanged := req.Source != nil && *req.Source != session.source
-	pipelineChanged := req.Pipeline != nil && !samePipelineList(session.items, normalized)
+	pipelineChanged := req.Pipeline != nil && !jsonpipeline.SamePipelineList(session.items, normalized)
 	if !sourceChanged && !pipelineChanged && session.run != nil {
 		result.Accepted = true
 		result.DocID = session.docID
@@ -307,15 +449,15 @@ func (s *JSONPipelineService) UpdatePipelineState(req UpdatePipelineStateRequest
 	return result
 }
 
-func (s *JSONPipelineService) compute(sessionID string, mutationID uint64, pair PipelinePair, ctx context.Context, doc *JSONValue, docError *PipelineError, items []PipelineItem, previous *pipelineRun, empty bool) {
-	var run *pipelineRun
+func (s *JSONPipelineService) compute(sessionID string, mutationID uint64, pair PipelinePair, ctx context.Context, doc jsonpipeline.Value, docError *PipelineError, items []PipelineItem, previous *jsonpipeline.Run, empty bool) {
+	var run *jsonpipeline.Run
 	switch {
 	case empty:
-		run = &pipelineRun{Items: items}
+		run = &jsonpipeline.Run{Items: items}
 	case docError != nil:
-		run = &pipelineRun{Items: items, Error: docError}
+		run = &jsonpipeline.Run{Items: items, Error: docError}
 	default:
-		run = runPipeline(ctx, doc, items, previous)
+		run = s.engine.RunPipeline(ctx, doc, items, previous)
 	}
 	if run != nil && run.Error != nil && run.Error.Code == "cancelled" {
 		return
@@ -342,7 +484,7 @@ func (s *JSONPipelineService) compute(sessionID string, mutationID uint64, pair 
 }
 
 // sessionResultPayloadLocked 生成事件负载并注册结果句柄，调用方需持有 session 锁。
-func sessionResultPayloadLocked(session *pipelineSession, run *pipelineRun, pair PipelinePair, mutationID uint64) (PipelineResultPayload, *pipelineResult) {
+func sessionResultPayloadLocked(session *pipelineSession, run *jsonpipeline.Run, pair PipelinePair, mutationID uint64) (PipelineResultPayload, *pipelineResult) {
 	payload := PipelineResultPayload{
 		SessionID:  session.id,
 		MutationID: mutationID,
@@ -364,18 +506,15 @@ func sessionResultPayloadLocked(session *pipelineSession, run *pipelineRun, pair
 			payload.PreviewComplete = true
 		} else if run.Text {
 			payload.Format = "text"
-			full := ""
-			if run.Output != nil {
-				full = run.Output.Str
-			}
-			preview, truncated := truncateUTF8Bytes(full, jsonPipelinePreviewBytes)
+			full := run.Output.Str()
+			preview, truncated := jsonpipeline.TruncateUTF8Bytes(full, jsonPipelinePreviewBytes)
 			payload.PreviewText = preview
 			payload.PreviewComplete = !truncated
 			payload.TotalBytes = len(full)
-			payload.TotalLines = countLines(full)
+			payload.TotalLines = jsonpipeline.CountLines(full)
 		} else {
-			preview, truncated := boundedJSONPreview(run.Output, "  ", jsonPipelinePreviewBytes)
-			bytes, lines := measureJSON(run.Output, "  ")
+			preview, truncated := jsonpipeline.BoundedJSONPreview(defaultPipelineCodec, run.Output, "  ", jsonPipelinePreviewBytes)
+			bytes, lines := jsonpipeline.MeasureJSON(defaultPipelineCodec, run.Output, "  ")
 			payload.PreviewText = preview
 			payload.PreviewComplete = !truncated
 			payload.TotalBytes = bytes
@@ -435,9 +574,9 @@ func (result *pipelineResult) fullText() (string, error) {
 	if run.Output == nil {
 		text = ""
 	} else if run.Text {
-		text = run.Output.Str
+		text = run.Output.Str()
 	} else {
-		text = StringifyJSON(run.Output, "  ")
+		text = defaultPipelineCodec.Stringify(run.Output, "  ")
 	}
 	if len(text) > jsonPipelineMaxTextBytes {
 		result.textReady = true
@@ -495,7 +634,11 @@ func (s *JSONPipelineService) ReadPipelineTablePage(req ReadPipelineTableRequest
 	if run == nil || run.Error != nil || run.Text || run.Output == nil || !run.Output.IsArray() {
 		return PipelineTablePage{Invalid: true, Complete: true}
 	}
-	rows := run.Output.Arr
+	output := unwrapJSONValue(run.Output)
+	if output == nil || !output.IsArray() {
+		return PipelineTablePage{Invalid: true, Complete: true}
+	}
+	rows := output.Arr
 	total := len(rows)
 	offset := req.Offset
 	if offset < 0 {
@@ -556,7 +699,7 @@ func (s *JSONPipelineService) QueryPipelineCompletion(req QueryPipelineCompletio
 	if limit <= 0 || limit > jsonPipelineCompletionLimit {
 		limit = jsonPipelineCompletionLimit
 	}
-	var stage *pipelineStage
+	var stage *jsonpipeline.Stage
 	for index := range run.Stages {
 		if run.Stages[index].Item.ID == req.ItemID {
 			stage = &run.Stages[index]
@@ -569,18 +712,18 @@ func (s *JSONPipelineService) QueryPipelineCompletion(req QueryPipelineCompletio
 	}
 	switch req.Field {
 	case "filterValue":
-		if options, handled := stage.completionTrimValues(req.Prefix, limit); handled {
+		if options, handled := stage.CompletionTrimValues(defaultPipelineCodec, req.Prefix, limit); handled {
 			response.Items = options
 			break
 		}
-		options := valueCompletionOptions(stage.completionFilterValues(), req.Prefix, limit)
+		options := jsonpipeline.ValueCompletionOptions(defaultPipelineCodec, stage.CompletionFilterValues(defaultPipelineCodec), req.Prefix, limit)
 		response.Items = options
 	default:
-		root := stage.completionRoot()
+		root := stage.CompletionRoot()
 		if req.Field == "itemPath" {
-			root = stage.completionItemRoot()
+			root = stage.CompletionItemRoot(defaultPipelineCodec)
 		}
-		options := propertyCompletionOptions(root, req.Prefix)
+		options := jsonpipeline.PropertyCompletionOptions(defaultPipelineCodec, root, req.Prefix)
 		if len(options) > limit {
 			options = options[:limit]
 		}
@@ -589,50 +732,59 @@ func (s *JSONPipelineService) QueryPipelineCompletion(req QueryPipelineCompletio
 	return response
 }
 
-// pipelineForCompletion 仅供测试使用，返回当前 run。
-func (session *pipelineSession) pipelineForCompletion() *pipelineRun {
-	session.mu.Lock()
-	defer session.mu.Unlock()
-	return session.run
-}
-
-func normalizePipelineItems(items []PipelineItem) []PipelineItem {
-	if items == nil {
-		return nil
-	}
-	normalized := make([]PipelineItem, len(items))
-	for index, item := range items {
-		normalized[index] = normalizePipelineItem(item)
-	}
-	return normalized
-}
-
-func samePipelineList(a, b []PipelineItem) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for index := range a {
-		if !samePipelineExecution(a[index], b[index]) {
-			return false
-		}
-	}
-	return true
-}
-
-func parsePipelineDocument(source string) (*JSONValue, *PipelineError) {
+func parsePipelineDocument(source string) (jsonpipeline.Value, *PipelineError) {
 	if strings.TrimSpace(source) == "" {
 		return nil, nil
 	}
-	value, err := ParseJSONLoose(source)
+	value, err := defaultPipelineCodec.ParseLoose(source)
 	if err != nil {
 		return nil, &PipelineError{Code: "invalidJson"}
 	}
 	return value, nil
 }
 
-func countLines(value string) int {
-	if value == "" {
-		return 0
+// 以下辅助符号供同包 jsonoperations.go 复用子包路径解析与补全逻辑。
+type pathToken = jsonpipeline.PathToken
+type completionPathSplit = jsonpipeline.CompletionPathSplit
+
+const (
+	pathTokenKey   = jsonpipeline.PathTokenKey
+	pathTokenIndex = jsonpipeline.PathTokenIndex
+	pathTokenAll   = jsonpipeline.PathTokenAll
+)
+
+type pathParseError struct{ code string }
+
+func (e *pathParseError) Error() string { return e.code }
+
+func parsePipelinePath(path string) ([]pathToken, error) {
+	tokens, err := jsonpipeline.ParsePath(path)
+	if err != nil {
+		var parseErr *jsonpipeline.PathParseError
+		if errors.As(err, &parseErr) {
+			return nil, &pathParseError{code: parseErr.Code}
+		}
+		return nil, err
 	}
-	return strings.Count(value, "\n") + 1
+	return tokens, nil
+}
+
+func readTokens(value *JSONValue, tokens []pathToken, offset int) (*JSONValue, error) {
+	res, err := jsonpipeline.ReadTokens(defaultPipelineCodec, wrapJSONValue(value), tokens, offset)
+	if err != nil {
+		return nil, err
+	}
+	return unwrapJSONValue(res), nil
+}
+
+func splitCompletionPath(input string) completionPathSplit {
+	return jsonpipeline.SplitCompletionPath(input)
+}
+
+func resolveCompletionNode(root *JSONValue, split completionPathSplit) *JSONValue {
+	return unwrapJSONValue(jsonpipeline.ResolveCompletionNode(defaultPipelineCodec, wrapJSONValue(root), split))
+}
+
+func completionOptionsForNode(node *JSONValue, split completionPathSplit) []CompletionOption {
+	return jsonpipeline.CompletionOptionsForNode(wrapJSONValue(node), split)
 }

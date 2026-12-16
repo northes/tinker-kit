@@ -1,12 +1,6 @@
-package main
+package jsonpipeline
 
 import "strings"
-
-// jsonWriteSink 让序列化可以写入统计或限流目标，而不是必须构造完整字符串。
-type jsonWriteSink interface {
-	WriteString(string) (int, error)
-	WriteByte(byte) error
-}
 
 type boundedJSONSink struct {
 	builder   strings.Builder
@@ -61,25 +55,25 @@ func (sink *countingJSONSink) WriteByte(value byte) error {
 	return nil
 }
 
-// boundedJSONPreview 生成有字节预算的预览，超出预算时标记 truncated。
-func boundedJSONPreview(value *JSONValue, indent string, limit int) (string, bool) {
+// BoundedJSONPreview 生成有字节预算的预览，超出预算时标记 truncated。
+func BoundedJSONPreview(codec Codec, value Value, indent string, limit int) (string, bool) {
 	if limit <= 0 {
-		return StringifyJSON(value, indent), false
+		return codec.Stringify(value, indent), false
 	}
 	sink := &boundedJSONSink{limit: limit}
-	writeJSONValue(sink, value, indent, 0)
+	codec.WriteJSON(sink, value, indent, 0)
 	return sink.builder.String(), sink.truncated
 }
 
-// measureJSON 统计完整序列化的字节数与行数，不构造完整字符串。
-func measureJSON(value *JSONValue, indent string) (int, int) {
+// MeasureJSON 统计完整序列化的字节数与行数，不构造完整字符串。
+func MeasureJSON(codec Codec, value Value, indent string) (int, int) {
 	sink := &countingJSONSink{}
-	writeJSONValue(sink, value, indent, 0)
+	codec.WriteJSON(sink, value, indent, 0)
 	return sink.bytes, sink.lines
 }
 
-// truncateUTF8Bytes 按 UTF-8 边界截断字符串。
-func truncateUTF8Bytes(value string, limit int) (string, bool) {
+// TruncateUTF8Bytes 按 UTF-8 边界截断字符串。
+func TruncateUTF8Bytes(value string, limit int) (string, bool) {
 	if limit <= 0 || len(value) <= limit {
 		return value, false
 	}
@@ -88,4 +82,12 @@ func truncateUTF8Bytes(value string, limit int) (string, bool) {
 		cut--
 	}
 	return value[:cut], true
+}
+
+// CountLines 统计非空字符串的行数。
+func CountLines(value string) int {
+	if value == "" {
+		return 0
+	}
+	return strings.Count(value, "\n") + 1
 }

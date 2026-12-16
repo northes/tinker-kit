@@ -1,4 +1,4 @@
-package main
+package jsonpipeline
 
 import (
 	"errors"
@@ -28,13 +28,13 @@ type PipelineItem struct {
 }
 
 const (
-	pipelineTypeExtract     = "extract"
-	pipelineTypeSort        = "sort"
-	pipelineTypeArraySort   = "arraySort"
-	pipelineTypeFilter      = "filter"
-	pipelineTypeArrayDedupe = "arrayDedupe"
-	pipelineTypeArrayTrim   = "arrayTrim"
-	pipelineTypeTemplate    = "template"
+	TypeExtract     = "extract"
+	TypeSort        = "sort"
+	TypeArraySort   = "arraySort"
+	TypeFilter      = "filter"
+	TypeArrayDedupe = "arrayDedupe"
+	TypeArrayTrim   = "arrayTrim"
+	TypeTemplate    = "template"
 )
 
 const (
@@ -74,18 +74,20 @@ func pipelinePathError(code string, item int, path string) *PipelineError {
 	return &PipelineError{Code: code, Item: &index, Path: path}
 }
 
-func validPipelineType(value string) bool {
+// ValidPipelineType 判断步骤类型是否合法。
+func ValidPipelineType(value string) bool {
 	switch value {
-	case pipelineTypeExtract, pipelineTypeSort, pipelineTypeArraySort, pipelineTypeFilter, pipelineTypeArrayDedupe, pipelineTypeArrayTrim, pipelineTypeTemplate:
+	case TypeExtract, TypeSort, TypeArraySort, TypeFilter, TypeArrayDedupe, TypeArrayTrim, TypeTemplate:
 		return true
 	default:
 		return false
 	}
 }
 
-func normalizePipelineItem(item PipelineItem) PipelineItem {
+// NormalizePipelineItem 规范化单个流水线步骤的默认值。
+func NormalizePipelineItem(item PipelineItem) PipelineItem {
 	if item.Type == "" {
-		item.Type = pipelineTypeExtract
+		item.Type = TypeExtract
 	}
 	if item.SortMode != "value" {
 		item.SortMode = "key"
@@ -109,7 +111,20 @@ func normalizePipelineItem(item PipelineItem) PipelineItem {
 	return item
 }
 
-func samePipelineExecution(a, b PipelineItem) bool {
+// NormalizePipelineItems 批量规范化流水线步骤。
+func NormalizePipelineItems(items []PipelineItem) []PipelineItem {
+	if items == nil {
+		return nil
+	}
+	normalized := make([]PipelineItem, len(items))
+	for index, item := range items {
+		normalized[index] = NormalizePipelineItem(item)
+	}
+	return normalized
+}
+
+// SamePipelineExecution 判断两个步骤在执行语义上是否等价。
+func SamePipelineExecution(a, b PipelineItem) bool {
 	return a.ID == b.ID &&
 		a.Enabled == b.Enabled &&
 		a.Type == b.Type &&
@@ -124,27 +139,44 @@ func samePipelineExecution(a, b PipelineItem) bool {
 		a.Template == b.Template
 }
 
+// SamePipelineList 判断两个步骤切片在执行语义上是否等价。
+func SamePipelineList(a, b []PipelineItem) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for index := range a {
+		if !SamePipelineExecution(a[index], b[index]) {
+			return false
+		}
+	}
+	return true
+}
+
 // 路径解析 -------------------------------------------------------------------
 
-type pathTokenType uint8
+// PathTokenType 表示路径片段类型。
+type PathTokenType uint8
 
 const (
-	pathTokenKey pathTokenType = iota
-	pathTokenIndex
-	pathTokenAll
+	PathTokenKey PathTokenType = iota
+	PathTokenIndex
+	PathTokenAll
 )
 
-type pathToken struct {
-	Type  pathTokenType
+// PathToken 表示解析后的单个路径片段。
+type PathToken struct {
+	Type  PathTokenType
 	Value string
 }
 
-type pathParseError struct{ code string }
+// PathParseError 表示路径语法或求值错误。
+type PathParseError struct{ Code string }
 
-func (e *pathParseError) Error() string { return e.code }
+func (e *PathParseError) Error() string { return e.Code }
 
-func parsePipelinePath(path string) ([]pathToken, error) {
-	tokens := []pathToken{}
+// ParsePath 解析 JSON 路径字符串为 PathToken 切片。
+func ParsePath(path string) ([]PathToken, error) {
+	tokens := []PathToken{}
 	source := strings.TrimSpace(path)
 	source = strings.TrimPrefix(source, "$")
 	index := 0
@@ -156,20 +188,20 @@ func parsePipelinePath(path string) ([]pathToken, error) {
 		case '[':
 			end := strings.IndexByte(source[index:], ']')
 			if end < 0 {
-				return nil, &pathParseError{code: "missingBracket"}
+				return nil, &PathParseError{Code: "missingBracket"}
 			}
 			end += index
 			inner := strings.TrimSpace(source[index+1 : end])
 			switch {
 			case inner == "*":
-				tokens = append(tokens, pathToken{Type: pathTokenAll, Value: "*"})
+				tokens = append(tokens, PathToken{Type: PathTokenAll, Value: "*"})
 			case isIntegerLiteral(inner):
-				tokens = append(tokens, pathToken{Type: pathTokenIndex, Value: inner})
+				tokens = append(tokens, PathToken{Type: PathTokenIndex, Value: inner})
 			case (strings.HasPrefix(inner, "'") && strings.HasSuffix(inner, "'")) ||
 				(strings.HasPrefix(inner, `"`) && strings.HasSuffix(inner, `"`)):
-				tokens = append(tokens, pathToken{Type: pathTokenKey, Value: inner[1 : len(inner)-1]})
+				tokens = append(tokens, PathToken{Type: PathTokenKey, Value: inner[1 : len(inner)-1]})
 			default:
-				return nil, &pathParseError{code: "invalidSegment"}
+				return nil, &PathParseError{Code: "invalidSegment"}
 			}
 			index = end + 1
 		default:
@@ -179,11 +211,11 @@ func parsePipelinePath(path string) ([]pathToken, error) {
 				for end < len(source) && (isPathKeyChar(source[end]) || source[end] == '-') {
 					end++
 				}
-				tokens = append(tokens, pathToken{Type: pathTokenKey, Value: source[index:end]})
+				tokens = append(tokens, PathToken{Type: PathTokenKey, Value: source[index:end]})
 				index = end
 				continue
 			}
-			return nil, &pathParseError{code: "invalidChar"}
+			return nil, &PathParseError{Code: "invalidChar"}
 		}
 	}
 	return tokens, nil
@@ -212,64 +244,68 @@ func isPathKeyChar(ch byte) bool {
 	return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '$'
 }
 
-func readTokens(value *JSONValue, tokens []pathToken, offset int) (*JSONValue, error) {
+// ReadTokens 按路径 tokens 从节点读取目标值。
+func ReadTokens(codec Codec, value Value, tokens []PathToken, offset int) (Value, error) {
 	if offset >= len(tokens) {
 		return value, nil
 	}
 	token := tokens[offset]
 	switch token.Type {
-	case pathTokenAll:
-		var children []*JSONValue
+	case PathTokenAll:
+		var children []Value
 		switch {
 		case value.IsArray():
-			children = value.Arr
+			children = value.Arr()
 		case value.IsObject():
-			children = make([]*JSONValue, 0, len(value.Obj))
-			for index := range value.Obj {
-				children = append(children, value.Obj[index].Value)
+			obj := value.Obj()
+			children = make([]Value, 0, len(obj))
+			for index := range obj {
+				children = append(children, obj[index].Value)
 			}
 		default:
-			return nil, &pathParseError{code: "notContainer"}
+			return nil, &PathParseError{Code: "notContainer"}
 		}
-		result := make([]*JSONValue, 0, len(children))
+		result := make([]Value, 0, len(children))
 		for _, child := range children {
-			next, err := readTokens(child, tokens, offset+1)
+			next, err := ReadTokens(codec, child, tokens, offset+1)
 			if err != nil {
 				return nil, err
 			}
 			result = append(result, next)
 		}
-		return newJSONArray(result), nil
-	case pathTokenIndex:
+		return codec.NewArray(result), nil
+	case PathTokenIndex:
 		if !value.IsArray() {
-			return nil, &pathParseError{code: "notArray"}
+			return nil, &PathParseError{Code: "notArray"}
 		}
 		index := 0
 		if _, err := fmt.Sscanf(token.Value, "%d", &index); err != nil {
-			return nil, &pathParseError{code: "invalidSegment"}
+			return nil, &PathParseError{Code: "invalidSegment"}
 		}
-		if index < 0 || index >= len(value.Arr) {
-			return nil, &pathParseError{code: "indexOutOfRange"}
+		arr := value.Arr()
+		if index < 0 || index >= len(arr) {
+			return nil, &PathParseError{Code: "indexOutOfRange"}
 		}
-		return readTokens(value.Arr[index], tokens, offset+1)
+		return ReadTokens(codec, arr[index], tokens, offset+1)
 	default:
-		child, ok := value.member(token.Value)
+		child, ok := value.Member(token.Value)
 		if !ok {
-			return nil, &pathParseError{code: "pathNotFound"}
+			return nil, &PathParseError{Code: "pathNotFound"}
 		}
-		return readTokens(child, tokens, offset+1)
+		return ReadTokens(codec, child, tokens, offset+1)
 	}
 }
 
-func readOptionalTokens(value *JSONValue, tokens []pathToken) (*JSONValue, bool) {
-	result, err := readTokens(value, tokens, 0)
+// ReadOptionalTokens 尝试按路径 tokens 读取节点，失败时返回 false。
+func ReadOptionalTokens(codec Codec, value Value, tokens []PathToken) (Value, bool) {
+	result, err := ReadTokens(codec, value, tokens, 0)
 	if err != nil {
 		return nil, false
 	}
 	return result, true
 }
 
-func readPath(value *JSONValue, path string, allowWildcard bool, index int, kind string) (*JSONValue, *PipelineError) {
+func (e *Engine) readPath(value Value, path string, allowWildcard bool, index int, kind string) (Value, *PipelineError) {
 	if strings.TrimSpace(path) == "" {
 		switch kind {
 		case "arrayPath":
@@ -280,24 +316,24 @@ func readPath(value *JSONValue, path string, allowWildcard bool, index int, kind
 			return nil, pipelineError("pathRequired", index)
 		}
 	}
-	tokens, err := parsePipelinePath(path)
+	tokens, err := ParsePath(path)
 	if err != nil {
 		return nil, pipelineError("invalidPath", index)
 	}
 	if !allowWildcard {
 		for _, token := range tokens {
-			if token.Type == pathTokenAll {
+			if token.Type == PathTokenAll {
 				return nil, pipelinePathError("pathMultiple", index, path)
 			}
 		}
 	}
-	result, readErr := readTokens(value, tokens, 0)
+	result, readErr := ReadTokens(e.codec, value, tokens, 0)
 	if readErr == nil {
 		return result, nil
 	}
-	var parseErr *pathParseError
+	var parseErr *PathParseError
 	if errors.As(readErr, &parseErr) {
-		switch parseErr.code {
+		switch parseErr.Code {
 		case "notContainer", "notArray":
 			code := "pathNotFound"
 			if kind == "arrayPath" {
@@ -323,52 +359,52 @@ func readPath(value *JSONValue, path string, allowWildcard bool, index int, kind
 
 // 排序 -----------------------------------------------------------------------
 
-func scalarRank(value *JSONValue) int {
-	switch value.Kind {
-	case JSONNull:
+func scalarRank(value Value) int {
+	switch value.Kind() {
+	case KindNull:
 		return 0
-	case JSONBool:
+	case KindBool:
 		return 1
-	case JSONNumber:
+	case KindNumber:
 		return 2
 	default:
 		return 3
 	}
 }
 
-func compareScalars(a, b *JSONValue) int {
+func compareScalars(a, b Value) int {
 	rankA, rankB := scalarRank(a), scalarRank(b)
 	if rankA != rankB {
 		return rankA - rankB
 	}
-	switch a.Kind {
-	case JSONBool:
-		if a.Bool == b.Bool {
+	switch a.Kind() {
+	case KindBool:
+		if a.Bool() == b.Bool() {
 			return 0
 		}
-		if !a.Bool {
+		if !a.Bool() {
 			return -1
 		}
 		return 1
-	case JSONNumber:
+	case KindNumber:
 		switch {
-		case a.Num < b.Num:
+		case a.Num() < b.Num():
 			return -1
-		case a.Num > b.Num:
+		case a.Num() > b.Num():
 			return 1
 		default:
 			return 0
 		}
-	case JSONString:
-		return strings.Compare(a.Str, b.Str)
+	case KindString:
+		return strings.Compare(a.Str(), b.Str())
 	default:
 		return 0
 	}
 }
 
-func stableSortValues(items []*JSONValue, key func(*JSONValue) *JSONValue, direction string) []*JSONValue {
+func stableSortValues(items []Value, key func(Value) Value, direction string) []Value {
 	type entry struct {
-		value *JSONValue
+		value Value
 		index int
 	}
 	entries := make([]entry, len(items))
@@ -385,7 +421,7 @@ func stableSortValues(items []*JSONValue, key func(*JSONValue) *JSONValue, direc
 		}
 		return result < 0
 	})
-	result := make([]*JSONValue, len(items))
+	result := make([]Value, len(items))
 	for index := range entries {
 		result[index] = entries[index].value
 	}
@@ -394,20 +430,22 @@ func stableSortValues(items []*JSONValue, key func(*JSONValue) *JSONValue, direc
 
 func compareKeys(a, b string) int { return strings.Compare(a, b) }
 
-func sortKeys(value *JSONValue, direction string) *JSONValue {
+func (e *Engine) sortKeys(value Value, direction string) Value {
 	if value.IsArray() {
-		items := make([]*JSONValue, len(value.Arr))
-		for index := range value.Arr {
-			items[index] = sortKeys(value.Arr[index], direction)
+		arr := value.Arr()
+		items := make([]Value, len(arr))
+		for index := range arr {
+			items[index] = e.sortKeys(arr[index], direction)
 		}
-		return newJSONArray(items)
+		return e.codec.NewArray(items)
 	}
 	if !value.IsObject() {
 		return value
 	}
-	keys := make([]string, len(value.Obj))
-	for index := range value.Obj {
-		keys[index] = value.Obj[index].Key
+	obj := value.Obj()
+	keys := make([]string, len(obj))
+	for index := range obj {
+		keys[index] = obj[index].Key
 	}
 	sort.SliceStable(keys, func(i, j int) bool {
 		if direction == "desc" {
@@ -415,102 +453,104 @@ func sortKeys(value *JSONValue, direction string) *JSONValue {
 		}
 		return compareKeys(keys[i], keys[j]) < 0
 	})
-	byKey := make(map[string]*JSONValue, len(value.Obj))
-	for index := range value.Obj {
-		byKey[value.Obj[index].Key] = value.Obj[index].Value
+	byKey := make(map[string]Value, len(obj))
+	for index := range obj {
+		byKey[obj[index].Key] = obj[index].Value
 	}
-	members := make([]JSONMember, 0, len(keys))
+	members := make([]Member, 0, len(keys))
 	for _, key := range keys {
-		members = append(members, JSONMember{Key: key, Value: sortKeys(byKey[key], direction)})
+		members = append(members, Member{Key: key, Value: e.sortKeys(byKey[key], direction)})
 	}
-	return newJSONObject(members)
+	return e.codec.NewObject(members)
 }
 
-func sortValues(value *JSONValue, direction string) *JSONValue {
+func (e *Engine) sortValues(value Value, direction string) Value {
 	if value.IsArray() {
-		next := value.Arr
+		next := value.Arr()
 		allScalar := true
-		for _, item := range value.Arr {
+		for _, item := range next {
 			if !item.IsScalar() {
 				allScalar = false
 				break
 			}
 		}
 		if allScalar {
-			next = stableSortValues(value.Arr, func(item *JSONValue) *JSONValue { return item }, direction)
+			next = stableSortValues(next, func(item Value) Value { return item }, direction)
 		}
-		items := make([]*JSONValue, len(next))
+		items := make([]Value, len(next))
 		for index := range next {
-			items[index] = sortValues(next[index], direction)
+			items[index] = e.sortValues(next[index], direction)
 		}
-		return newJSONArray(items)
+		return e.codec.NewArray(items)
 	}
 	if !value.IsObject() {
 		return value
 	}
-	members := make([]JSONMember, 0, len(value.Obj))
-	for index := range value.Obj {
-		members = append(members, JSONMember{
-			Key:   value.Obj[index].Key,
-			Value: sortValues(value.Obj[index].Value, direction),
+	obj := value.Obj()
+	members := make([]Member, 0, len(obj))
+	for index := range obj {
+		members = append(members, Member{
+			Key:   obj[index].Key,
+			Value: e.sortValues(obj[index].Value, direction),
 		})
 	}
-	return newJSONObject(members)
+	return e.codec.NewObject(members)
 }
 
-func updatePath(value *JSONValue, tokens []pathToken, offset int, update func(*JSONValue) *JSONValue) (*JSONValue, error) {
+func (e *Engine) updatePath(value Value, tokens []PathToken, offset int, update func(Value) Value) (Value, error) {
 	if offset >= len(tokens) {
 		return update(value), nil
 	}
 	token := tokens[offset]
 	switch token.Type {
-	case pathTokenAll:
-		return nil, &pathParseError{code: "multiple"}
-	case pathTokenIndex:
+	case PathTokenAll:
+		return nil, &PathParseError{Code: "multiple"}
+	case PathTokenIndex:
 		if !value.IsArray() {
-			return nil, &pathParseError{code: "notArray"}
+			return nil, &PathParseError{Code: "notArray"}
 		}
 		index := 0
 		if _, err := fmt.Sscanf(token.Value, "%d", &index); err != nil {
-			return nil, &pathParseError{code: "invalidSegment"}
+			return nil, &PathParseError{Code: "invalidSegment"}
 		}
-		if index < 0 || index >= len(value.Arr) {
-			return nil, &pathParseError{code: "indexOutOfRange"}
+		arr := value.Arr()
+		if index < 0 || index >= len(arr) {
+			return nil, &PathParseError{Code: "indexOutOfRange"}
 		}
-		items := make([]*JSONValue, len(value.Arr))
-		copy(items, value.Arr)
-		next, err := updatePath(items[index], tokens, offset+1, update)
+		items := make([]Value, len(arr))
+		copy(items, arr)
+		next, err := e.updatePath(items[index], tokens, offset+1, update)
 		if err != nil {
 			return nil, err
 		}
 		items[index] = next
-		return newJSONArray(items), nil
+		return e.codec.NewArray(items), nil
 	default:
-		child, ok := value.member(token.Value)
+		child, ok := value.Member(token.Value)
 		if !ok {
-			return nil, &pathParseError{code: "pathNotFound"}
+			return nil, &PathParseError{Code: "pathNotFound"}
 		}
-		next, err := updatePath(child, tokens, offset+1, update)
+		next, err := e.updatePath(child, tokens, offset+1, update)
 		if err != nil {
 			return nil, err
 		}
-		return value.setMember(token.Value, next), nil
+		return value.SetMember(token.Value, next), nil
 	}
 }
 
-func pathTokens(path string, index int, kind string) ([]pathToken, *PipelineError) {
+func pathTokens(path string, index int, kind string) ([]PathToken, *PipelineError) {
 	if strings.TrimSpace(path) == "" {
 		if kind == "arrayPath" {
 			return nil, pipelineError("arrayPathRequired", index)
 		}
 		return nil, pipelineError("itemPathRequired", index)
 	}
-	tokens, err := parsePipelinePath(path)
+	tokens, err := ParsePath(path)
 	if err != nil {
 		return nil, pipelineError("invalidPath", index)
 	}
 	for _, token := range tokens {
-		if token.Type == pathTokenAll {
+		if token.Type == PathTokenAll {
 			return nil, pipelinePathError("pathMultiple", index, path)
 		}
 	}
@@ -519,7 +559,7 @@ func pathTokens(path string, index int, kind string) ([]pathToken, *PipelineErro
 
 // 执行 -----------------------------------------------------------------------
 
-func executeArraySort(value *JSONValue, item PipelineItem, index int) (*JSONValue, *PipelineError) {
+func (e *Engine) executeArraySort(value Value, item PipelineItem, index int) (Value, *PipelineError) {
 	arrayTokens, failure := pathTokens(item.ArrayPath, index, "arrayPath")
 	if failure != nil {
 		return nil, failure
@@ -528,7 +568,7 @@ func executeArraySort(value *JSONValue, item PipelineItem, index int) (*JSONValu
 	if failure != nil {
 		return nil, failure
 	}
-	target, err := readTokens(value, arrayTokens, 0)
+	target, err := ReadTokens(e.codec, value, arrayTokens, 0)
 	if err != nil {
 		return nil, pipelinePathError("arrayPathNotFound", index, item.ArrayPath)
 	}
@@ -536,16 +576,17 @@ func executeArraySort(value *JSONValue, item PipelineItem, index int) (*JSONValu
 		return nil, pipelinePathError("arrayPathInvalid", index, item.ArrayPath)
 	}
 	type slot struct {
-		value *JSONValue
+		value Value
 		index int
-		key   *JSONValue
+		key   Value
 	}
-	matched := make([]slot, 0, len(target.Arr))
-	for position, entry := range target.Arr {
-		if entry.Kind == JSONNull {
+	arr := target.Arr()
+	matched := make([]slot, 0, len(arr))
+	for position, entry := range arr {
+		if entry.Kind() == KindNull {
 			continue
 		}
-		key, keyErr := readTokens(entry, itemTokens, 0)
+		key, keyErr := ReadTokens(e.codec, entry, itemTokens, 0)
 		if keyErr != nil || !key.IsScalar() {
 			continue
 		}
@@ -563,12 +604,12 @@ func executeArraySort(value *JSONValue, item PipelineItem, index int) (*JSONValu
 		}
 		return result < 0
 	})
-	result := make([]*JSONValue, len(target.Arr))
-	copy(result, target.Arr)
+	result := make([]Value, len(arr))
+	copy(result, arr)
 	for position := range matched {
 		result[matched[position].index] = sorted[position].value
 	}
-	next, err := updatePath(value, arrayTokens, 0, func(*JSONValue) *JSONValue { return newJSONArray(result) })
+	next, err := e.updatePath(value, arrayTokens, 0, func(Value) Value { return e.codec.NewArray(result) })
 	if err != nil {
 		return nil, pipelinePathError("arrayPathNotFound", index, item.ArrayPath)
 	}
@@ -577,13 +618,14 @@ func executeArraySort(value *JSONValue, item PipelineItem, index int) (*JSONValu
 
 // pipelineValueKey 生成去重用的稳定标识：对象成员按名称排序，数组保持顺序，
 // 因此内容相同但键顺序不同的对象会被视为重复。
-func pipelineValueKey(value *JSONValue) string {
+func (e *Engine) pipelineValueKey(value Value) string {
 	if value == nil {
 		return "null"
 	}
-	switch value.Kind {
-	case JSONObject:
-		members := append([]JSONMember(nil), value.Obj...)
+	switch value.Kind() {
+	case KindObject:
+		obj := value.Obj()
+		members := append([]Member(nil), obj...)
 		sort.SliceStable(members, func(i, j int) bool { return members[i].Key < members[j].Key })
 		var builder strings.Builder
 		builder.WriteByte('{')
@@ -593,29 +635,30 @@ func pipelineValueKey(value *JSONValue) string {
 			}
 			builder.WriteString(strconv.Quote(member.Key))
 			builder.WriteByte(':')
-			builder.WriteString(pipelineValueKey(member.Value))
+			builder.WriteString(e.pipelineValueKey(member.Value))
 		}
 		builder.WriteByte('}')
 		return builder.String()
-	case JSONArray:
+	case KindArray:
+		arr := value.Arr()
 		var builder strings.Builder
 		builder.WriteByte('[')
-		for index, entry := range value.Arr {
+		for index, entry := range arr {
 			if index > 0 {
 				builder.WriteByte(',')
 			}
-			builder.WriteString(pipelineValueKey(entry))
+			builder.WriteString(e.pipelineValueKey(entry))
 		}
 		builder.WriteByte(']')
 		return builder.String()
 	default:
-		return StringifyJSON(value, "")
+		return e.codec.Stringify(value, "")
 	}
 }
 
 // executeArrayDedupe 按去重项路径的值保留首次出现的数组项；无法读取去重键的项
 // 原样保留，避免静默丢弃数据。
-func executeArrayDedupe(value *JSONValue, item PipelineItem, index int) (*JSONValue, *PipelineError) {
+func (e *Engine) executeArrayDedupe(value Value, item PipelineItem, index int) (Value, *PipelineError) {
 	arrayTokens, failure := pathTokens(item.ArrayPath, index, "arrayPath")
 	if failure != nil {
 		return nil, failure
@@ -624,30 +667,31 @@ func executeArrayDedupe(value *JSONValue, item PipelineItem, index int) (*JSONVa
 	if failure != nil {
 		return nil, failure
 	}
-	target, err := readTokens(value, arrayTokens, 0)
+	target, err := ReadTokens(e.codec, value, arrayTokens, 0)
 	if err != nil {
 		return nil, pipelinePathError("arrayPathNotFound", index, item.ArrayPath)
 	}
 	if !target.IsArray() {
 		return nil, pipelinePathError("arrayPathInvalid", index, item.ArrayPath)
 	}
-	seen := make(map[string]struct{}, len(target.Arr))
-	deduped := make([]*JSONValue, 0, len(target.Arr))
-	for _, entry := range target.Arr {
-		key, keyErr := readTokens(entry, itemTokens, 0)
+	arr := target.Arr()
+	seen := make(map[string]struct{}, len(arr))
+	deduped := make([]Value, 0, len(arr))
+	for _, entry := range arr {
+		key, keyErr := ReadTokens(e.codec, entry, itemTokens, 0)
 		if keyErr != nil {
 			deduped = append(deduped, entry)
 			continue
 		}
-		identity := pipelineValueKey(key)
+		identity := e.pipelineValueKey(key)
 		if _, exists := seen[identity]; exists {
 			continue
 		}
 		seen[identity] = struct{}{}
 		deduped = append(deduped, entry)
 	}
-	next, err := updatePath(value, arrayTokens, 0, func(*JSONValue) *JSONValue {
-		return newJSONArray(deduped)
+	next, err := e.updatePath(value, arrayTokens, 0, func(Value) Value {
+		return e.codec.NewArray(deduped)
 	})
 	if err != nil {
 		return nil, pipelinePathError("arrayPathNotFound", index, item.ArrayPath)
@@ -668,19 +712,19 @@ func normalizeFilterOperator(value string) string {
 	}
 }
 
-func emptyJSONValue(value *JSONValue) bool {
+func emptyJSONValue(value Value) bool {
 	if value == nil {
 		return true
 	}
-	switch value.Kind {
-	case JSONNull:
+	switch value.Kind() {
+	case KindNull:
 		return true
-	case JSONString:
-		return value.Str == ""
-	case JSONArray:
-		return len(value.Arr) == 0
-	case JSONObject:
-		return len(value.Obj) == 0
+	case KindString:
+		return value.Str() == ""
+	case KindArray:
+		return len(value.Arr()) == 0
+	case KindObject:
+		return len(value.Obj()) == 0
 	default:
 		return false
 	}
@@ -741,22 +785,22 @@ func isFilterListOperator(operator string) bool {
 
 // parseFilterList 解析英文逗号分隔的值列表。合法 JSON 标量按原类型匹配，
 // 其余片段按字符串处理，便于直接输入 active,pending 这类值。
-func parseFilterList(raw string, index int) ([]*JSONValue, *PipelineError) {
+func (e *Engine) parseFilterList(raw string, index int) ([]Value, *PipelineError) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, pipelineError("filterValueRequired", index)
 	}
 	parts := strings.Split(raw, ",")
-	values := make([]*JSONValue, 0, len(parts))
+	values := make([]Value, 0, len(parts))
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		if value, err := ParseJSONLoose(part); err == nil && value.IsScalar() {
+		if value, err := e.codec.ParseLoose(part); err == nil && value.IsScalar() {
 			values = append(values, value)
 			continue
 		}
-		values = append(values, newJSONString(part))
+		values = append(values, e.codec.NewString(part))
 	}
 	if len(values) == 0 {
 		return nil, pipelineError("filterValueRequired", index)
@@ -764,23 +808,23 @@ func parseFilterList(raw string, index int) ([]*JSONValue, *PipelineError) {
 	return values, nil
 }
 
-func filterListText(value *JSONValue) string {
-	if value.Kind == JSONString {
-		return value.Str
+func (e *Engine) filterListText(value Value) string {
+	if value.Kind() == KindString {
+		return value.Str()
 	}
-	return StringifyJSON(value, "")
+	return e.codec.Stringify(value, "")
 }
 
-func executeArrayTrim(value *JSONValue, item PipelineItem, index int) (*JSONValue, *PipelineError) {
+func (e *Engine) executeArrayTrim(value Value, item PipelineItem, index int) (Value, *PipelineError) {
 	arrayTokens, failure := pathTokens(item.ArrayPath, index, "arrayPath")
 	if failure != nil {
 		return nil, failure
 	}
-	values, failure := parseFilterList(item.FilterValue, index)
+	values, failure := e.parseFilterList(item.FilterValue, index)
 	if failure != nil {
 		return nil, failure
 	}
-	target, err := readTokens(value, arrayTokens, 0)
+	target, err := ReadTokens(e.codec, value, arrayTokens, 0)
 	if err != nil {
 		return nil, pipelinePathError("arrayPathNotFound", index, item.ArrayPath)
 	}
@@ -794,22 +838,24 @@ func executeArrayTrim(value *JSONValue, item PipelineItem, index int) (*JSONValu
 	keys := make(map[string]bool, len(values))
 	if matchMode == "key" {
 		for _, candidate := range values {
-			keys[filterListText(candidate)] = true
+			keys[e.filterListText(candidate)] = true
 		}
 	}
-	trimmed := make([]*JSONValue, 0, len(target.Arr))
-	for _, entry := range target.Arr {
+	arr := target.Arr()
+	trimmed := make([]Value, 0, len(arr))
+	for _, entry := range arr {
 		if !entry.IsObject() {
 			trimmed = append(trimmed, entry)
 			continue
 		}
-		kept := make([]JSONMember, 0, len(entry.Obj))
-		for _, member := range entry.Obj {
+		obj := entry.Obj()
+		kept := make([]Member, 0, len(obj))
+		for _, member := range obj {
 			keep := false
 			if matchMode == "value" {
 				if member.Value.IsScalar() {
 					for _, candidate := range values {
-						if member.Value.Kind == candidate.Kind && compareScalars(member.Value, candidate) == 0 {
+						if member.Value.Kind() == candidate.Kind() && compareScalars(member.Value, candidate) == 0 {
 							keep = true
 							break
 						}
@@ -822,10 +868,10 @@ func executeArrayTrim(value *JSONValue, item PipelineItem, index int) (*JSONValu
 				kept = append(kept, member)
 			}
 		}
-		trimmed = append(trimmed, newJSONObject(kept))
+		trimmed = append(trimmed, e.codec.NewObject(kept))
 	}
-	next, err := updatePath(value, arrayTokens, 0, func(*JSONValue) *JSONValue {
-		return newJSONArray(trimmed)
+	next, err := e.updatePath(value, arrayTokens, 0, func(Value) Value {
+		return e.codec.NewArray(trimmed)
 	})
 	if err != nil {
 		return nil, pipelinePathError("arrayPathNotFound", index, item.ArrayPath)
@@ -833,30 +879,30 @@ func executeArrayTrim(value *JSONValue, item PipelineItem, index int) (*JSONValu
 	return next, nil
 }
 
-func parseFilterValue(raw string, index int) (*JSONValue, *PipelineError) {
+func (e *Engine) parseFilterValue(raw string, index int) (Value, *PipelineError) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, pipelineError("filterValueRequired", index)
 	}
-	value, err := ParseJSONLoose(raw)
+	value, err := e.codec.ParseLoose(raw)
 	if err != nil || !value.IsScalar() {
 		return nil, pipelineError("filterValueInvalid", index)
 	}
 	return value, nil
 }
 
-func executeFilter(value *JSONValue, item PipelineItem, index int) (*JSONValue, *PipelineError) {
+func (e *Engine) executeFilter(value Value, item PipelineItem, index int) (Value, *PipelineError) {
 	arrayTokens, failure := pathTokens(item.ArrayPath, index, "arrayPath")
 	if failure != nil {
 		return nil, failure
 	}
-	target, err := readTokens(value, arrayTokens, 0)
+	target, err := ReadTokens(e.codec, value, arrayTokens, 0)
 	if err != nil {
 		return nil, pipelinePathError("arrayPathNotFound", index, item.ArrayPath)
 	}
 	if !target.IsArray() {
 		return nil, pipelinePathError("arrayPathInvalid", index, item.ArrayPath)
 	}
-	itemTokens := []pathToken{}
+	itemTokens := []PathToken{}
 	if strings.TrimSpace(item.ItemPath) != "" {
 		itemTokens, failure = pathTokens(item.ItemPath, index, "itemPath")
 		if failure != nil {
@@ -864,26 +910,27 @@ func executeFilter(value *JSONValue, item PipelineItem, index int) (*JSONValue, 
 		}
 	}
 	operator := normalizeFilterOperator(item.Operator)
-	var expected *JSONValue
-	var expectedList []*JSONValue
+	var expected Value
+	var expectedList []Value
 	if isFilterListOperator(operator) {
-		expectedList, failure = parseFilterList(item.FilterValue, index)
+		expectedList, failure = e.parseFilterList(item.FilterValue, index)
 		if failure != nil {
 			return nil, failure
 		}
 	} else if !isFilterUnaryOperator(operator) {
-		expected, failure = parseFilterValue(item.FilterValue, index)
+		expected, failure = e.parseFilterValue(item.FilterValue, index)
 		if failure != nil {
 			return nil, failure
 		}
 		if isFilterLengthOperator(operator) &&
-			(expected.Kind != JSONNumber || expected.Num < 0 || expected.Num != math.Trunc(expected.Num)) {
+			(expected.Kind() != KindNumber || expected.Num() < 0 || expected.Num() != math.Trunc(expected.Num())) {
 			return nil, pipelineError("filterLengthInvalid", index)
 		}
 	}
-	filtered := make([]*JSONValue, 0, len(target.Arr))
-	for _, entry := range target.Arr {
-		matched, ok := readOptionalTokens(entry, itemTokens)
+	arr := target.Arr()
+	filtered := make([]Value, 0, len(arr))
+	for _, entry := range arr {
+		matched, ok := ReadOptionalTokens(e.codec, entry, itemTokens)
 		if !ok {
 			// 排除列表不应丢弃无法读取筛选键的项；它们不可能命中被排除的值。
 			if operator == filterOperatorExcludes {
@@ -897,7 +944,7 @@ func executeFilter(value *JSONValue, item PipelineItem, index int) (*JSONValue, 
 			included := false
 			if matched.IsScalar() {
 				for _, candidate := range expectedList {
-					if matched.Kind == candidate.Kind && compareScalars(matched, candidate) == 0 {
+					if matched.Kind() == candidate.Kind() && compareScalars(matched, candidate) == 0 {
 						included = true
 						break
 					}
@@ -909,29 +956,29 @@ func executeFilter(value *JSONValue, item PipelineItem, index int) (*JSONValue, 
 				matchedOperator = !included
 			}
 		case filterOperatorNotNull:
-			matchedOperator = matched.Kind != JSONNull
+			matchedOperator = matched.Kind() != KindNull
 		case filterOperatorNotEmpty:
 			matchedOperator = !emptyJSONValue(matched)
 		case filterOperatorIsNull:
-			matchedOperator = matched.Kind == JSONNull
+			matchedOperator = matched.Kind() == KindNull
 		case filterOperatorIsEmpty:
 			matchedOperator = emptyJSONValue(matched)
 		default:
 			if isFilterLengthOperator(operator) {
-				if matched.Kind != JSONString {
+				if matched.Kind() != KindString {
 					continue
 				}
-				length := float64(utf8.RuneCountInString(matched.Str))
+				length := float64(utf8.RuneCountInString(matched.Str()))
 				comparison := 0
 				switch {
-				case length < expected.Num:
+				case length < expected.Num():
 					comparison = -1
-				case length > expected.Num:
+				case length > expected.Num():
 					comparison = 1
 				}
 				matchedOperator = filterComparisonMatches(comparison, filterLengthBaseOperator(operator))
 			} else {
-				if !matched.IsScalar() || matched.Kind != expected.Kind {
+				if !matched.IsScalar() || matched.Kind() != expected.Kind() {
 					continue
 				}
 				matchedOperator = filterComparisonMatches(compareScalars(matched, expected), operator)
@@ -941,7 +988,7 @@ func executeFilter(value *JSONValue, item PipelineItem, index int) (*JSONValue, 
 			filtered = append(filtered, entry)
 		}
 	}
-	next, err := updatePath(value, arrayTokens, 0, func(*JSONValue) *JSONValue { return newJSONArray(filtered) })
+	next, err := e.updatePath(value, arrayTokens, 0, func(Value) Value { return e.codec.NewArray(filtered) })
 	if err != nil {
 		return nil, pipelinePathError("arrayPathNotFound", index, item.ArrayPath)
 	}
@@ -950,7 +997,7 @@ func executeFilter(value *JSONValue, item PipelineItem, index int) (*JSONValue, 
 
 var templatePathPattern = regexp.MustCompile(`\{(\$[^{}]*)\}`)
 
-func executeTemplate(value *JSONValue, template string, index int) (*JSONValue, *PipelineError) {
+func (e *Engine) executeTemplate(value Value, template string, index int) (Value, *PipelineError) {
 	if strings.TrimSpace(template) == "" {
 		return nil, pipelineError("templateRequired", index)
 	}
@@ -963,7 +1010,7 @@ func executeTemplate(value *JSONValue, template string, index int) (*JSONValue, 
 			return match
 		}
 		path := match[1 : len(match)-1]
-		matched, err := readPath(value, path, true, index, "template")
+		matched, err := e.readPath(value, path, true, index, "template")
 		if err != nil {
 			failure = err
 			return match
@@ -972,51 +1019,53 @@ func executeTemplate(value *JSONValue, template string, index int) (*JSONValue, 
 			failure = pipelinePathError("templateArrayValue", index, path)
 			return match
 		}
-		if matched.Kind == JSONString {
-			return matched.Str
+		if matched.Kind() == KindString {
+			return matched.Str()
 		}
-		return StringifyJSON(matched, "")
+		return e.codec.Stringify(matched, "")
 	})
 	if failure != nil {
 		return nil, failure
 	}
-	return newJSONString(rendered), nil
+	return e.codec.NewString(rendered), nil
 }
 
-func executePipelineItem(value *JSONValue, item PipelineItem, index int) (*JSONValue, bool, *PipelineError) {
+// ExecutePipelineItem 执行单个流水线步骤。
+func (e *Engine) ExecutePipelineItem(value Value, item PipelineItem, index int) (Value, bool, *PipelineError) {
 	switch item.Type {
-	case pipelineTypeExtract:
-		result, failure := readPath(value, item.Path, true, index, "path")
+	case TypeExtract:
+		result, failure := e.readPath(value, item.Path, true, index, "path")
 		return result, false, failure
-	case pipelineTypeSort:
+	case TypeSort:
 		if !value.IsArray() && !value.IsObject() {
 			return nil, false, pipelineError("sortRequiresContainer", index)
 		}
 		if item.SortMode == "value" {
-			return sortValues(value, item.Direction), false, nil
+			return e.sortValues(value, item.Direction), false, nil
 		}
-		return sortKeys(value, item.Direction), false, nil
-	case pipelineTypeArraySort:
-		result, failure := executeArraySort(value, item, index)
+		return e.sortKeys(value, item.Direction), false, nil
+	case TypeArraySort:
+		result, failure := e.executeArraySort(value, item, index)
 		return result, false, failure
-	case pipelineTypeFilter:
-		result, failure := executeFilter(value, item, index)
+	case TypeFilter:
+		result, failure := e.executeFilter(value, item, index)
 		return result, false, failure
-	case pipelineTypeArrayDedupe:
-		result, failure := executeArrayDedupe(value, item, index)
+	case TypeArrayDedupe:
+		result, failure := e.executeArrayDedupe(value, item, index)
 		return result, false, failure
-	case pipelineTypeArrayTrim:
-		result, failure := executeArrayTrim(value, item, index)
+	case TypeArrayTrim:
+		result, failure := e.executeArrayTrim(value, item, index)
 		return result, false, failure
 	default:
-		result, failure := executeTemplate(value, item.Template, index)
+		result, failure := e.executeTemplate(value, item.Template, index)
 		return result, true, failure
 	}
 }
 
-func validateTemplatePlacement(items []PipelineItem) *PipelineError {
+// ValidateTemplatePlacement 校验模板步骤是否位于流水线末尾。
+func ValidateTemplatePlacement(items []PipelineItem) *PipelineError {
 	for index := range items {
-		if items[index].Type != pipelineTypeTemplate || !items[index].Enabled {
+		if items[index].Type != TypeTemplate || !items[index].Enabled {
 			continue
 		}
 		for next := index + 1; next < len(items); next++ {

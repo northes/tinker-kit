@@ -1,4 +1,4 @@
-package main
+package jsonpipeline
 
 import (
 	"strconv"
@@ -13,16 +13,17 @@ type CompletionOption struct {
 	Type  string `json:"type"`
 }
 
-type completionPathSplit struct {
-	tokens        []pathToken
-	partial       string
-	inBracket     bool
-	followedBySep bool
+// CompletionPathSplit 保存不完整路径的拆分结果。
+type CompletionPathSplit struct {
+	Tokens        []PathToken
+	Partial       string
+	InBracket     bool
+	FollowedBySep bool
 }
 
-// splitCompletionPath 复刻前端 splitPathSegments：容忍不完整的路径输入。
-func splitCompletionPath(input string) completionPathSplit {
-	result := completionPathSplit{}
+// SplitCompletionPath 复刻前端 splitPathSegments：容忍不完整的路径输入。
+func SplitCompletionPath(input string) CompletionPathSplit {
+	result := CompletionPathSplit{}
 	source := strings.TrimPrefix(input, "$")
 	index := 0
 	for index < len(source) {
@@ -33,27 +34,27 @@ func splitCompletionPath(input string) completionPathSplit {
 		case '[':
 			end := strings.IndexByte(source[index:], ']')
 			if end < 0 {
-				result.inBracket = true
-				result.partial = source[index+1:]
+				result.InBracket = true
+				result.Partial = source[index+1:]
 				return result
 			}
 			end += index
 			inner := strings.TrimSpace(source[index+1 : end])
 			switch {
 			case inner == "*":
-				result.tokens = append(result.tokens, pathToken{Type: pathTokenAll, Value: "*"})
+				result.Tokens = append(result.Tokens, PathToken{Type: PathTokenAll, Value: "*"})
 			case isIntegerLiteral(inner):
-				result.tokens = append(result.tokens, pathToken{Type: pathTokenIndex, Value: inner})
+				result.Tokens = append(result.Tokens, PathToken{Type: PathTokenIndex, Value: inner})
 			case (strings.HasPrefix(inner, "'") && strings.HasSuffix(inner, "'")) ||
 				(strings.HasPrefix(inner, `"`) && strings.HasSuffix(inner, `"`)):
-				result.tokens = append(result.tokens, pathToken{Type: pathTokenKey, Value: inner[1 : len(inner)-1]})
+				result.Tokens = append(result.Tokens, PathToken{Type: PathTokenKey, Value: inner[1 : len(inner)-1]})
 			default:
-				result.inBracket = true
-				result.partial = inner
+				result.InBracket = true
+				result.Partial = inner
 				return result
 			}
 			index = end + 1
-			result.followedBySep = index < len(source) && (source[index] == '.' || source[index] == '/')
+			result.FollowedBySep = index < len(source) && (source[index] == '.' || source[index] == '/')
 		default:
 			if !isPathKeyChar(source[index]) {
 				index++
@@ -64,10 +65,10 @@ func splitCompletionPath(input string) completionPathSplit {
 				end++
 			}
 			if end >= len(source) {
-				result.partial = source[index:]
+				result.Partial = source[index:]
 				return result
 			}
-			result.tokens = append(result.tokens, pathToken{Type: pathTokenKey, Value: source[index:end]})
+			result.Tokens = append(result.Tokens, PathToken{Type: PathTokenKey, Value: source[index:end]})
 			index = end
 		}
 	}
@@ -105,27 +106,28 @@ func fuzzyCompletionMatch(value, query string) bool {
 	return true
 }
 
-// resolveCompletionNode 解析路径 tokens，返回用于取子节点的节点。
-func resolveCompletionNode(root *JSONValue, split completionPathSplit) *JSONValue {
-	node := resolveCompletionTokens(root, split.tokens)
-	if node == nil || !split.followedBySep || len(split.tokens) == 0 {
+// ResolveCompletionNode 解析路径 tokens，返回用于取子节点的节点。
+func ResolveCompletionNode(codec Codec, root Value, split CompletionPathSplit) Value {
+	node := resolveCompletionTokens(codec, root, split.Tokens)
+	if node == nil || !split.FollowedBySep || len(split.Tokens) == 0 {
 		return node
 	}
-	last := split.tokens[len(split.tokens)-1]
-	if last.Type != pathTokenAll || !node.IsArray() {
+	last := split.Tokens[len(split.Tokens)-1]
+	if last.Type != PathTokenAll || !node.IsArray() {
 		return node
 	}
 	// `$[*].` 已经进入数组元素对象，补全应返回对象字段，不能再次带上 `[*].`。
-	objects := make([]*JSONValue, 0, len(node.Arr))
-	for _, item := range node.Arr {
+	arr := node.Arr()
+	objects := make([]Value, 0, len(arr))
+	for _, item := range arr {
 		if item != nil && item.IsObject() {
 			objects = append(objects, item)
 		}
 	}
-	return mergeCompletionNodes(objects)
+	return mergeCompletionNodes(codec, objects)
 }
 
-func resolveCompletionTokens(node *JSONValue, tokens []pathToken) *JSONValue {
+func resolveCompletionTokens(codec Codec, node Value, tokens []PathToken) Value {
 	if node == nil {
 		return nil
 	}
@@ -134,81 +136,87 @@ func resolveCompletionTokens(node *JSONValue, tokens []pathToken) *JSONValue {
 	}
 	token := tokens[0]
 	switch token.Type {
-	case pathTokenAll:
-		values := node.Arr
-		if node.IsObject() {
-			values = make([]*JSONValue, 0, len(node.Obj))
-			for _, member := range node.Obj {
+	case PathTokenAll:
+		var values []Value
+		switch {
+		case node.IsArray():
+			values = node.Arr()
+		case node.IsObject():
+			obj := node.Obj()
+			values = make([]Value, 0, len(obj))
+			for _, member := range obj {
 				values = append(values, member.Value)
 			}
-		}
-		if !node.IsArray() && !node.IsObject() {
+		default:
 			return nil
 		}
 		if len(tokens) == 1 {
-			return newJSONArray(values)
+			return codec.NewArray(values)
 		}
-		resolved := make([]*JSONValue, 0, len(values))
+		resolved := make([]Value, 0, len(values))
 		for _, value := range values {
-			if next := resolveCompletionTokens(value, tokens[1:]); next != nil {
+			if next := resolveCompletionTokens(codec, value, tokens[1:]); next != nil {
 				resolved = append(resolved, next)
 			}
 		}
-		return mergeCompletionNodes(resolved)
-	case pathTokenIndex:
+		return mergeCompletionNodes(codec, resolved)
+	case PathTokenIndex:
 		if !node.IsArray() {
 			return nil
 		}
 		position, err := strconv.Atoi(token.Value)
-		if err != nil || position < 0 || position >= len(node.Arr) {
+		arr := node.Arr()
+		if err != nil || position < 0 || position >= len(arr) {
 			return nil
 		}
-		return resolveCompletionTokens(node.Arr[position], tokens[1:])
+		return resolveCompletionTokens(codec, arr[position], tokens[1:])
 	default:
 		if !node.IsObject() {
 			return nil
 		}
-		child, ok := node.member(token.Value)
+		child, ok := node.Member(token.Value)
 		if !ok {
 			return nil
 		}
-		return resolveCompletionTokens(child, tokens[1:])
+		return resolveCompletionTokens(codec, child, tokens[1:])
 	}
 }
 
-func mergeCompletionNodes(nodes []*JSONValue) *JSONValue {
+func mergeCompletionNodes(codec Codec, nodes []Value) Value {
 	if len(nodes) == 0 {
 		return nil
 	}
 	if len(nodes) == 1 {
 		return nodes[0]
 	}
-	merged := make([]JSONMember, 0)
+	merged := make([]Member, 0)
 	seen := map[string]bool{}
 	for _, node := range nodes {
 		if !node.IsObject() {
 			return nodes[0]
 		}
-		for _, member := range node.Obj {
+		for _, member := range node.Obj() {
 			if !seen[member.Key] {
 				seen[member.Key] = true
 				merged = append(merged, member)
 			}
 		}
 	}
-	return newJSONObject(merged)
+	return codec.NewObject(merged)
 }
 
-func completionOptionsForNode(node *JSONValue, split completionPathSplit) []CompletionOption {
+// CompletionOptionsForNode 根据目标节点与路径拆分生成补全候选项。
+func CompletionOptionsForNode(node Value, split CompletionPathSplit) []CompletionOption {
 	if node == nil || (!node.IsObject() && !node.IsArray()) {
 		return nil
 	}
-	filter := normalizeCompletionText(strings.TrimSpace(split.partial))
+	filter := normalizeCompletionText(strings.TrimSpace(split.Partial))
 	options := []CompletionOption{}
 	if node.IsArray() {
-		if !split.inBracket {
-			var sample *JSONValue
-			for _, item := range node.Arr {
+		arr := node.Arr()
+		if !split.InBracket {
+			var sample Value
+			for _, item := range arr {
 				if item.IsObject() {
 					sample = item
 					break
@@ -217,7 +225,7 @@ func completionOptionsForNode(node *JSONValue, split completionPathSplit) []Comp
 			if sample == nil {
 				return nil
 			}
-			for _, member := range sample.Obj {
+			for _, member := range sample.Obj() {
 				label := "[*]." + member.Key
 				options = append(options, CompletionOption{Label: label, Apply: label, Type: "property"})
 			}
@@ -225,17 +233,17 @@ func completionOptionsForNode(node *JSONValue, split completionPathSplit) []Comp
 		}
 		// 通配放最前：数组很长时也不会被补全上限截断。
 		options = append(options, CompletionOption{Label: "[*]", Apply: "[*]", Type: "keyword"})
-		for index := range node.Arr {
+		for index := range arr {
 			label := "[" + strconv.Itoa(index) + "]"
 			options = append(options, CompletionOption{Label: label, Apply: label, Type: "keyword"})
 		}
 		return filterCompletionOptions(options, filter)
 	}
-	if split.inBracket {
+	if split.InBracket {
 		options = append(options, CompletionOption{Label: "[*]", Apply: "[*]", Type: "keyword"})
 	}
-	for _, member := range node.Obj {
-		if split.inBracket {
+	for _, member := range node.Obj() {
+		if split.InBracket {
 			label := "['" + member.Key + "']"
 			options = append(options, CompletionOption{Label: label, Apply: label, Type: "property"})
 		} else {
@@ -263,15 +271,15 @@ func filterCompletionOptions(options []CompletionOption, filter string) []Comple
 	return filtered
 }
 
-// propertyCompletionOptions 用于对象键补全（path/template/arrayPath/itemPath）。
-func propertyCompletionOptions(root *JSONValue, prefix string) []CompletionOption {
-	split := splitCompletionPath(prefix)
-	node := resolveCompletionNode(root, split)
-	return completionOptionsForNode(node, split)
+// PropertyCompletionOptions 用于对象键补全（path/template/arrayPath/itemPath）。
+func PropertyCompletionOptions(codec Codec, root Value, prefix string) []CompletionOption {
+	split := SplitCompletionPath(prefix)
+	node := ResolveCompletionNode(codec, root, split)
+	return CompletionOptionsForNode(node, split)
 }
 
-// valueCompletionOptions 用于筛选值补全：去重并限量。
-func valueCompletionOptions(values []*JSONValue, prefix string, limit int) []CompletionOption {
+// ValueCompletionOptions 用于筛选值补全：去重并限量。
+func ValueCompletionOptions(codec Codec, values []Value, prefix string, limit int) []CompletionOption {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -282,7 +290,7 @@ func valueCompletionOptions(values []*JSONValue, prefix string, limit int) []Com
 		if value == nil || !value.IsScalar() {
 			continue
 		}
-		label := StringifyJSON(value, "")
+		label := codec.Stringify(value, "")
 		if seen[label] {
 			continue
 		}

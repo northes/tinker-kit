@@ -7,38 +7,42 @@ import { createElement } from 'react';
 import { createJsonTableExpansion } from '../lib/json-table-expansion.ts';
 
 // 直接执行组件的预览退出副作用，覆盖检测状态变化，不引入浏览器或另一套状态逻辑。
-const source = ts.createSourceFile(
-  'JsonTool.tsx',
-  readFileSync(new URL('./JsonTool.tsx', import.meta.url), 'utf8'),
-  ts.ScriptTarget.Latest,
-  true,
-  ts.ScriptKind.TSX,
+const sourceFiles = ['./JsonTool.tsx', './json-tool/JsonSchemaSplitPane.tsx'].map((rel) =>
+  ts.createSourceFile(
+    rel,
+    readFileSync(new URL(rel, import.meta.url), 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  ),
 );
 const previewSetters = ['setInputTableMode', 'setInputSchemaPreviewMode', 'setResultTableMode'];
 const effects = new Map();
 const tablePreviews = [];
-function visit(node) {
-  if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === 'JsonTablePreview') {
-    let parent = node.parent;
-    while (parent && !ts.isJsxExpression(parent)) parent = parent.parent;
-    assert.ok(parent?.expression);
-    tablePreviews.push(parent.expression.getText(source));
-  }
-  if (ts.isCallExpression(node) && node.expression.getText(source) === 'useEffect') {
-    const callback = node.arguments[0];
-    const setters = new Set();
-    function findSetters(child) {
-      if (ts.isCallExpression(child) && previewSetters.includes(child.expression.getText(source))) {
-        setters.add(child.expression.getText(source));
-      }
-      ts.forEachChild(child, findSetters);
+for (const file of sourceFiles) {
+  function visit(node) {
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(file) === 'JsonTablePreview') {
+      let parent = node.parent;
+      while (parent && !ts.isJsxExpression(parent)) parent = parent.parent;
+      assert.ok(parent?.expression);
+      tablePreviews.push(parent.expression.getText(file));
     }
-    findSetters(callback);
-    for (const setter of setters) effects.set(setter, callback.getText(source));
+    if (ts.isCallExpression(node) && node.expression.getText(file) === 'useEffect') {
+      const callback = node.arguments[0];
+      const setters = new Set();
+      function findSetters(child) {
+        if (ts.isCallExpression(child) && previewSetters.includes(child.expression.getText(file))) {
+          setters.add(child.expression.getText(file));
+        }
+        ts.forEachChild(child, findSetters);
+      }
+      findSetters(callback);
+      for (const setter of setters) effects.set(setter, callback.getText(file));
+    }
+    ts.forEachChild(node, visit);
   }
-  ts.forEachChild(node, visit);
+  visit(file);
 }
-visit(source);
 assert.equal(effects.size, previewSetters.length);
 
 function previewModes(status, overrides = {}) {
@@ -103,6 +107,7 @@ function tablePreviewElement(expression, active, status) {
     inputTableMode: true,
     resultTableMode: true,
     active,
+    visible: true,
     schema: true,
     pipelineMode: false,
     pathError: '',
@@ -110,6 +115,7 @@ function tablePreviewElement(expression, active, status) {
     resultPreview: { value: { nested: { id: 1 } }, valid: status === 'ok' },
     inputInspection: { status },
     resultInspection: { status },
+    resultInspectionOk: status === 'ok',
     inputTableMenuSlot: { current: null },
     t: (key) => key,
   };
