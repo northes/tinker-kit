@@ -27,6 +27,7 @@ import {
   ToolLayoutFooter,
   ToolLoadingState,
   toolHeaderControlClassName,
+  VirtualTableSpacerRow,
   WheelText,
 } from './shared';
 import { Badge } from './ui/badge';
@@ -466,11 +467,7 @@ export default function PortTool({ active }: { active: boolean }) {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {paddingTop > 0 && (
-                    <tr>
-                      <td colSpan={10} style={{ height: paddingTop, padding: 0 }} />
-                    </tr>
-                  )}
+                  <VirtualTableSpacerRow height={paddingTop} colSpan={10} />
                   {visiblePorts.map((row) => {
                     const entry = visiblePortData[row.index];
                     return (
@@ -505,11 +502,7 @@ export default function PortTool({ active }: { active: boolean }) {
                       </TableRow>
                     );
                   })}
-                  {paddingBottom > 0 && (
-                    <tr>
-                      <td colSpan={10} style={{ height: paddingBottom, padding: 0 }} />
-                    </tr>
-                  )}
+                  <VirtualTableSpacerRow height={paddingBottom} colSpan={10} />
                 </TableBody>
               </Table>
             </ScrollArea>

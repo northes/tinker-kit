@@ -382,7 +382,7 @@ type ToolStateShellProps = {
 };
 
 // 居中状态块主图标与 Spinner 默认 size-4（16px）对齐。
-const toolStateStatusIconClass = 'size-4 text-muted-foreground';
+export const toolStateStatusIconClass = 'size-4 text-muted-foreground';
 
 // 所有远程工具的状态块共用一套排版：图标/加载指示、标题、说明、操作。
 function ToolStateShell({
@@ -473,28 +473,42 @@ export function ToolCanceledState({
   );
 }
 
-// 空态：图标可选，操作按钮由调用方提供。
+function isIconComponent(value: unknown): value is Icon {
+  return (
+    typeof value === 'function' ||
+    (typeof value === 'object' &&
+      value !== null &&
+      '$$typeof' in value &&
+      'render' in value)
+  );
+}
+
+// 空态：图标可选（支持 Phosphor 图标组件或任意 ReactNode），操作按钮由调用方提供。
 export function ToolEmptyState({
-  icon: Icon,
+  icon,
   title,
   hint,
   detail,
   action,
   className,
 }: {
-  icon?: Icon;
+  icon?: Icon | ReactNode;
   title: ReactNode;
   hint?: ReactNode;
   detail?: string;
   action?: ReactNode;
   className?: string;
 }) {
+  const IconComp = isIconComponent(icon) ? icon : null;
+  const resolvedIcon: ReactNode = IconComp ? (
+    <IconComp weight="regular" className={toolStateStatusIconClass} />
+  ) : (
+    (icon as ReactNode)
+  );
   return (
     <ToolStateShell
       className={className}
-      icon={
-        Icon ? <Icon weight="regular" className={toolStateStatusIconClass} /> : undefined
-      }
+      icon={resolvedIcon}
       title={title}
       hint={hint}
       detail={detail}
@@ -934,4 +948,20 @@ export function useCheckboxDragSelect(
     const { isSelected: selectedNow, setSelected: setNow } = optionsRef.current;
     setNow(key, !selectedNow(key));
   };
+}
+
+/** 虚拟滚动表格顶部/底部空白占位行，避免表头与可见行抖动。 */
+export function VirtualTableSpacerRow({
+  height,
+  colSpan,
+}: {
+  height: number;
+  colSpan: number;
+}) {
+  if (height <= 0) return null;
+  return (
+    <tr aria-hidden>
+      <td colSpan={colSpan} style={{ height, padding: 0 }} />
+    </tr>
+  );
 }

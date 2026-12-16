@@ -1,7 +1,6 @@
 import { Clipboard, Events } from '@wailsio/runtime';
 import type { SetStateAction } from 'react';
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -23,8 +22,14 @@ import { Log as LogFrontend } from '../bindings/tinkerkit/logservice';
 import type { Config as Settings } from '../bindings/tinkerkit/models';
 import { CheckForUpdates, SetAutoCheckEnabled } from '../bindings/tinkerkit/updateservice';
 import { detectBase64, detectJwt } from './app/clipboard';
-import { BlankTabPicker } from './app/BlankTabPicker';
 import { CommandPalette } from './app/CommandPalette';
+import {
+  parseSSHHostKeyPrompt,
+  RenameWorkspaceTabDialog,
+  SSHHostKeyDialog,
+  type SSHHostKeyPrompt,
+} from './app/ShellDialogs';
+import { WorkspaceTabBody } from './app/WorkspaceTabBody';
 import { defaultSettings } from './app/default-settings';
 import { applyWindowOpacity, bootSettings, hostOS } from './app/window-appearance';
 import { ApplyWindowEffect } from '../bindings/tinkerkit/windowappearanceservice';
@@ -69,7 +74,6 @@ import {
   visiblePaletteCommands,
   workspaceTabLabel,
   type WorkspaceState,
-  type WorkspaceTab,
 } from './app/workspace-tabs';
 import {
   parseJsonLoose,
@@ -78,18 +82,6 @@ import {
   type ToolId,
 } from './components/shared';
 import { TaskCenter } from './components/TaskCenter';
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from './components/ui/dialog';
-import { Button } from './components/ui/button';
-import { Input } from './components/ui/input';
-import { Label } from './components/ui/label';
 import { toast, Toaster } from './components/ui/toast';
 import UpdatePill from './components/UpdatePill';
 import { SUPPORTED_LANGUAGES } from './i18n';
@@ -123,37 +115,6 @@ type ImageSourceSaveRequest = {
   resolve: () => void;
   reject: (reason?: unknown) => void;
 };
-
-type SSHHostKeyPrompt = {
-  id: string;
-  address: string;
-  fingerprint: string;
-  knownFingerprints: string[];
-  changed: boolean;
-};
-
-function parseSSHHostKeyPrompt(value: unknown): SSHHostKeyPrompt | null {
-  if (!value || typeof value !== 'object') return null;
-  const prompt = value as Record<string, unknown>;
-  if (
-    typeof prompt.id !== 'string' ||
-    typeof prompt.address !== 'string' ||
-    typeof prompt.fingerprint !== 'string' ||
-    !prompt.id ||
-    !prompt.address ||
-    !prompt.fingerprint
-  )
-    return null;
-  return {
-    id: prompt.id,
-    address: prompt.address,
-    fingerprint: prompt.fingerprint,
-    knownFingerprints: Array.isArray(prompt.knownFingerprints)
-      ? prompt.knownFingerprints.filter((item): item is string => typeof item === 'string')
-      : [],
-    changed: prompt.changed === true,
-  };
-}
 
 function normalizedImageSource(source: NonNullable<Settings['imageSources']>[number]) {
   const value = source as unknown as Record<string, unknown>;
@@ -198,102 +159,6 @@ function logFrontend(message: string) {
   void LogFrontend(message).catch((error) => {
     console.error('[frontend] logservice failed', error);
   });
-}
-
-const JsonTool = lazy(() => import('./components/JsonTool'));
-
-const TimeTool = lazy(() => import('./components/TimeTool'));
-
-const DateCalculatorTool = lazy(() => import('./components/DateCalculatorTool'));
-
-const RealTimeTool = lazy(() => import('./components/RealTimeTool'));
-
-const TextTool = lazy(() => import('./components/TextTool'));
-
-const TextGeneratorTool = lazy(() => import('./components/TextGeneratorTool'));
-
-const Base64Tool = lazy(() => import('./components/Base64Tool'));
-
-const DiffTool = lazy(() => import('./components/DiffTool'));
-
-const JwtTool = lazy(() => import('./components/JwtTool'));
-
-const UrlTool = lazy(() => import('./components/UrlTool'));
-
-const QrCodeTool = lazy(() => import('./components/QrCodeTool'));
-
-const ImageTool = lazy(() => import('./components/ImageTool'));
-
-const AudioConvertTool = lazy(() => import('./components/AudioConvertTool'));
-
-const ImageManagerTool = lazy(() => import('./components/ImageManagerTool'));
-
-const ServiceManagerTool = lazy(() => import('./components/ServiceManagerTool'));
-
-const SshFilesTool = lazy(() => import('./components/SshFilesTool'));
-
-const PortTool = lazy(() => import('./components/PortTool'));
-
-const PortForwardTool = lazy(() => import('./components/PortForwardTool'));
-
-const NetworkTestTool = lazy(() => import('./components/NetworkTestTool'));
-
-const SettingsPage = lazy(() => import('./components/SettingsPage'));
-
-function RenameWorkspaceTabDialog({
-  initialTitle,
-  placeholder,
-  onSubmit,
-  onClose,
-}: {
-  initialTitle: string;
-  placeholder: string;
-  onSubmit: (title: string | null) => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const [title, setTitle] = useState(initialTitle);
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t('workspaceTabs.renameTitle')}</DialogTitle>
-          <DialogDescription>{t('workspaceTabs.renameHint')}</DialogDescription>
-        </DialogHeader>
-        <form
-          id="workspace-tab-rename-form"
-          className="grid gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const trimmed = title.trim();
-            onSubmit(trimmed ? trimmed : null);
-          }}
-        >
-          <Label htmlFor="workspace-tab-rename">{t('workspaceTabs.renameLabel')}</Label>
-          <Input
-            id="workspace-tab-rename"
-            value={title}
-            placeholder={placeholder}
-            autoFocus
-            onChange={(event) => setTitle(event.target.value)}
-          />
-        </form>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            {t('common.cancel')}
-          </Button>
-          <Button type="submit" form="workspace-tab-rename-form">
-            {t('common.save')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 function toolSlotClass(active: boolean) {
@@ -343,7 +208,7 @@ function AppShell() {
   const diffSourcesRef = useRef(new Map<string, DiffCompareSource>());
   const diffSourceReportersRef = useRef(new Map<string, DiffCompareSourceReporter>());
   const [diffSourceVersion, setDiffSourceVersion] = useState(0);
-  const diffSourceReporterForTab = (tabId: string) => {
+  const diffSourceReporterForTab = useCallback((tabId: string) => {
     const cached = diffSourceReportersRef.current.get(tabId);
     if (cached) return cached;
     const report: DiffCompareSourceReporter = (source) => {
@@ -362,7 +227,7 @@ function AppShell() {
     };
     diffSourceReportersRef.current.set(tabId, report);
     return report;
-  };
+  }, []);
   const forgetClosedTabData = useCallback((ids: readonly string[]) => {
     if (ids.length === 0) return;
     for (const id of ids) {
@@ -443,87 +308,93 @@ function AppShell() {
     settings.darkTheme,
     systemDark,
   );
-  const setSettingsWithThemeTransition = (update: SetStateAction<Settings>) => {
-    const current = settingsRef.current;
-    const next = typeof update === 'function' ? update(current) : update;
-    const nextTheme = resolveTheme(next.themeMode, next.lightTheme, next.darkTheme, systemDark);
-    const currentTheme = resolveTheme(
-      current.themeMode,
-      current.lightTheme,
-      current.darkTheme,
-      systemDark,
-    );
-    const active = themeTransitionRef.current;
-    themeTransitionRef.current = null;
-    active?.transition.skipTransition();
-    active?.restore();
-    if (nextTheme === currentTheme) {
-      setSettings(next);
-      return;
-    }
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const viewTransitionDocument = document as Document & {
-      startViewTransition?: (updateCallback: () => void) => ViewTransition;
-    };
-    if (!viewTransitionDocument.startViewTransition || reducedMotion) {
-      setSettings(next);
-      return;
-    }
-    const root = document.documentElement;
-    const previousName = root.style.viewTransitionName;
-    const restore = () => {
-      root.style.viewTransitionName = previousName;
-    };
-    // 只捕获旧页面；新页面保持真实渲染和点击能力。
-    root.style.viewTransitionName = 'root';
-    const transition = viewTransitionDocument.startViewTransition(() => {
-      if (themeTransitionRef.current?.transition !== transition) return;
-      root.style.viewTransitionName = 'none';
-      flushSync(() => setSettings(next));
-    });
-    themeTransitionRef.current = { transition, restore };
-    const finish = () => {
-      if (themeTransitionRef.current?.transition !== transition) return;
+  const setSettingsWithThemeTransition = useCallback(
+    (update: SetStateAction<Settings>) => {
+      const current = settingsRef.current;
+      const next = typeof update === 'function' ? update(current) : update;
+      const nextTheme = resolveTheme(next.themeMode, next.lightTheme, next.darkTheme, systemDark);
+      const currentTheme = resolveTheme(
+        current.themeMode,
+        current.lightTheme,
+        current.darkTheme,
+        systemDark,
+      );
+      const active = themeTransitionRef.current;
       themeTransitionRef.current = null;
-      restore();
-    };
-    void transition.finished.then(finish, (error: unknown) => {
-      finish();
-      console.error('[theme] transition update failed', error);
-    });
-  };
-  const commitWorkspace = (next: WorkspaceState) => {
+      active?.transition.skipTransition();
+      active?.restore();
+      if (nextTheme === currentTheme) {
+        setSettings(next);
+        return;
+      }
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const viewTransitionDocument = document as Document & {
+        startViewTransition?: (updateCallback: () => void) => ViewTransition;
+      };
+      if (!viewTransitionDocument.startViewTransition || reducedMotion) {
+        setSettings(next);
+        return;
+      }
+      const root = document.documentElement;
+      const previousName = root.style.viewTransitionName;
+      const restore = () => {
+        root.style.viewTransitionName = previousName;
+      };
+      // 只捕获旧页面；新页面保持真实渲染和点击能力。
+      root.style.viewTransitionName = 'root';
+      const transition = viewTransitionDocument.startViewTransition(() => {
+        if (themeTransitionRef.current?.transition !== transition) return;
+        root.style.viewTransitionName = 'none';
+        flushSync(() => setSettings(next));
+      });
+      themeTransitionRef.current = { transition, restore };
+      const finish = () => {
+        if (themeTransitionRef.current?.transition !== transition) return;
+        themeTransitionRef.current = null;
+        restore();
+      };
+      void transition.finished.then(finish, (error: unknown) => {
+        finish();
+        console.error('[theme] transition update failed', error);
+      });
+    },
+    [systemDark],
+  );
+  const commitWorkspace = useCallback((next: WorkspaceState) => {
     workspaceStateRef.current = next;
     setWorkspace(next);
-  };
+  }, []);
   const closeActivation = () => parseTabCloseActivation(settingsRef.current.tabCloseActivation);
   const openBlankTabSession = () => {
     commitWorkspace(openBlankTab(workspaceStateRef.current).state);
   };
   // 空白标签里选工具就地变成该工具，不另开标签。端口转发已有标签时只激活那一个。
-  const openTool = (toolId: ToolId) => {
-    const state = workspaceStateRef.current;
-    if (toolId === 'port-forwards') {
-      const opened = openPortForwardTab(state);
-      if (opened.created) freshToolTabIdsRef.current.add(opened.tab.id);
-      if (opened.state !== state) commitWorkspace(opened.state);
+  const openTool = useCallback(
+    (toolId: ToolId) => {
+      const state = workspaceStateRef.current;
+      if (toolId === 'port-forwards') {
+        const opened = openPortForwardTab(state);
+        if (opened.created) freshToolTabIdsRef.current.add(opened.tab.id);
+        if (opened.state !== state) commitWorkspace(opened.state);
+        return opened.tab;
+      }
+      const current = activeTab(state);
+      if (current?.kind === 'blank') {
+        freshToolTabIdsRef.current.add(current.id);
+        const next = convertBlankTabToTool(state, current.id, toolId);
+        commitWorkspace(next);
+        return activeTab(next) ?? current;
+      }
+      const opened = openToolTab(state, toolId);
+      freshToolTabIdsRef.current.add(opened.tab.id);
+      commitWorkspace(opened.state);
       return opened.tab;
-    }
-    const current = activeTab(state);
-    if (current?.kind === 'blank') {
-      freshToolTabIdsRef.current.add(current.id);
-      const next = convertBlankTabToTool(state, current.id, toolId);
-      commitWorkspace(next);
-      return activeTab(next) ?? current;
-    }
-    const opened = openToolTab(state, toolId);
-    freshToolTabIdsRef.current.add(opened.tab.id);
-    commitWorkspace(opened.state);
-    return opened.tab;
-  };
-  const openSettingsTab = () => {
+    },
+    [commitWorkspace],
+  );
+  const openSettingsTab = useCallback(() => {
     commitWorkspace(openOrFocusSettings(workspaceStateRef.current));
-  };
+  }, [commitWorkspace]);
   const focusTab = (id: string) => {
     commitWorkspace(activateTab(workspaceStateRef.current, id));
   };
@@ -565,15 +436,18 @@ function AppShell() {
     const id = workspaceStateRef.current.activeId;
     if (id) closeWorkspaceTab(id);
   };
-  const closeToolTabs = (toolId: string) => {
-    const ids = workspaceStateRef.current.tabs
-      .filter((tab) => tab.toolId === toolId)
-      .map((tab) => tab.id);
-    commitWorkspace(closeTabs(workspaceStateRef.current, ids, closeActivation()));
-    forgetClosedTabData(ids);
-    setDelivered((current) => (current && ids.includes(current.tabId) ? null : current));
-    setRenameTabId((current) => (current && ids.includes(current) ? null : current));
-  };
+  const closeToolTabs = useCallback(
+    (toolId: string) => {
+      const ids = workspaceStateRef.current.tabs
+        .filter((tab) => tab.toolId === toolId)
+        .map((tab) => tab.id);
+      commitWorkspace(closeTabs(workspaceStateRef.current, ids, closeActivation()));
+      forgetClosedTabData(ids);
+      setDelivered((current) => (current && ids.includes(current.tabId) ? null : current));
+      setRenameTabId((current) => (current && ids.includes(current) ? null : current));
+    },
+    [commitWorkspace, forgetClosedTabData],
+  );
   const respondSSHHostKeyPrompt = (accepted: boolean) => {
     const prompt = sshHostKeyPrompt;
     if (!prompt || sshHostKeyPromptResponseRef.current === prompt.id) return;
@@ -791,7 +665,7 @@ function AppShell() {
       }
     }
   };
-  const flushSettingsSave = (target: Settings = settingsRef.current) => {
+  const flushSettingsSave = useCallback((target: Settings = settingsRef.current) => {
     if (!settingsReady.current) return Promise.resolve();
     saveQueued.current = true;
     const pending = new Promise<void>((resolve, reject) => {
@@ -799,15 +673,18 @@ function AppShell() {
     });
     startPersistLatest();
     return pending;
-  };
-  const saveImageManagerSettings = (patch: Pick<Settings, 'dockerCLIPath' | 'imageSources'>) => {
-    const transaction = new Promise<void>((resolve, reject) => {
-      imageSourceSaveRequests.current.push({ patch, resolve, reject });
-    });
-    saveQueued.current = true;
-    startPersistLatest();
-    return transaction;
-  };
+  }, []);
+  const saveImageManagerSettings = useCallback(
+    (patch: Pick<Settings, 'dockerCLIPath' | 'imageSources'>) => {
+      const transaction = new Promise<void>((resolve, reject) => {
+        imageSourceSaveRequests.current.push({ patch, resolve, reject });
+      });
+      saveQueued.current = true;
+      startPersistLatest();
+      return transaction;
+    },
+    [],
+  );
   useEffect(() => {
     if (!settingsReady.current) return;
     if (skipNextPersistRef.current) {
@@ -976,21 +853,24 @@ function AppShell() {
   const deliver = (tabId: string, action: PendingAction) => {
     setDelivered({ tabId, action });
   };
-  const fillActiveDiffFromTab = (
-    sourceId: string,
-    target: DiffCompareSide,
-    diffTabId = workspaceStateRef.current.activeId,
-  ) => {
-    const state = workspaceStateRef.current;
-    const diff = activeTab(state);
-    if (diff?.kind !== 'tool' || diff.toolId !== 'diff' || diff.id !== diffTabId) return false;
-    const tab = state.tabs.find(({ id }) => id === sourceId);
-    if (!tab) return false;
-    const source = getComparableDiffSource(tab, diffSourcesRef.current.get(sourceId));
-    if (!source) return false;
-    deliver(diff.id, { tool: 'diff', action: 'fill', input: source.text, target });
-    return true;
-  };
+  const fillActiveDiffFromTab = useCallback(
+    (
+      sourceId: string,
+      target: DiffCompareSide,
+      diffTabId = workspaceStateRef.current.activeId,
+    ) => {
+      const state = workspaceStateRef.current;
+      const diff = activeTab(state);
+      if (diff?.kind !== 'tool' || diff.toolId !== 'diff' || diff.id !== diffTabId) return false;
+      const tab = state.tabs.find(({ id }) => id === sourceId);
+      if (!tab) return false;
+      const source = getComparableDiffSource(tab, diffSourcesRef.current.get(sourceId));
+      if (!source) return false;
+      deliver(diff.id, { tool: 'diff', action: 'fill', input: source.text, target });
+      return true;
+    },
+    [],
+  );
   const run = (item: IndexedItem) => {
     const toolId = paletteToolId(item);
     if (toolId && !enabledToolSet.has(toolId)) return;
@@ -1160,192 +1040,62 @@ function AppShell() {
       type: 'success',
     });
   };
-  const clearDelivered = () => setDelivered(null);
+  const clearDelivered = useCallback(() => setDelivered(null), []);
   const pendingFor = (tabId: string) => (delivered?.tabId === tabId ? delivered.action : null);
-  const renderWorkspaceTab = (tab: WorkspaceTab) => {
-    const active = tab.id === workspace.activeId;
-    const pending = pendingFor(tab.id);
-    if (tab.kind === 'blank') {
-      return (
-        <BlankTabPicker
-          active={active}
-          tools={enabledTools}
-          romanize={romanize}
-          onSelectTool={openTool}
-          onOpenSettings={openSettingsTab}
-        />
-      );
-    }
-    const toolId = tab.kind === 'settings' ? 'settings' : tab.toolId;
-    switch (toolId) {
-      case 'json':
-        return (
-          <JsonTool
-            active={active}
-            theme={theme}
-            autoFormatOnFill={settings.jsonAutoFormatOnFill !== false}
-            onAutoFormatOnFillChange={(jsonAutoFormatOnFill) =>
-              setSettings((current) => ({ ...current, jsonAutoFormatOnFill }))
-            }
-
-            onCompareSourceChange={diffSourceReporterForTab(tab.id)}
-            pending={pending}
-            clearPending={clearDelivered}
-          />
-        );
-      case 'time-convert':
-        return (
-          <TimeTool
-            active={active}
-            resultOrder={settings.timeResultOrder ?? []}
-            hiddenResults={settings.hiddenTimeResults ?? []}
-            weekStart={settings.timeWeekStart === 'sunday' ? 'sunday' : 'monday'}
-            onSaveResults={(timeResultOrder, hiddenTimeResults) =>
-              setSettings((current) => ({ ...current, timeResultOrder, hiddenTimeResults }))
-            }
-            onWeekStartChange={(timeWeekStart) =>
-              setSettings((current) => ({ ...current, timeWeekStart }))
-            }
-            pending={pending}
-            clearPending={clearDelivered}
-          />
-        );
-      case 'date-calculator':
-        return <DateCalculatorTool active={active} />;
-      case 'real-time':
-        return (
-          <RealTimeTool
-            active={active}
-            ntpServers={settings.ntpServers ?? []}
-            onNtpServersChange={(ntpServers) =>
-              setSettings((current) => ({ ...current, ntpServers }))
-            }
-          />
-        );
-      case 'text':
-        return (
-          <TextTool
-            active={active}
-            theme={theme}
-            alwaysShowSearch={settings.textAlwaysShowSearch === true}
-            onAlwaysShowSearchChange={(textAlwaysShowSearch) =>
-              setSettings((current) => ({ ...current, textAlwaysShowSearch }))
-            }
-            onCompareSourceChange={diffSourceReporterForTab(tab.id)}
-            pending={pending}
-            clearPending={clearDelivered}
-          />
-        );
-      case 'text-generator':
-        return (
-          <TextGeneratorTool
-            active={active}
-            sources={settings.textGeneratorSources ?? []}
-            onSourcesChange={(textGeneratorSources) =>
-              setSettings((current) => ({ ...current, textGeneratorSources }))
-            }
-            pending={pending}
-            clearPending={clearDelivered}
-          />
-        );
-      case 'base64':
-        return (
-          <Base64Tool
-            active={active}
-            theme={theme}
-            pending={pending}
-            clearPending={clearDelivered}
-          />
-        );
-      case 'diff':
-        return (
-          <DiffTool
-            active={active}
-            theme={theme}
-            pending={pending}
-            clearPending={clearDelivered}
-            compareCandidates={diffCandidates}
-            onPickCompareSource={(id, side) => fillActiveDiffFromTab(id, side, tab.id)}
-          />
-        );
-      case 'jwt':
-        return <JwtTool active={active} pending={pending} clearPending={clearDelivered} />;
-      case 'url':
-        return (
-          <UrlTool active={active} theme={theme} pending={pending} clearPending={clearDelivered} />
-        );
-      case 'qrcode':
-        return <QrCodeTool active={active} pending={pending} clearPending={clearDelivered} />;
-      case 'image':
-        return <ImageTool active={active} pending={pending} clearPending={clearDelivered} />;
-      case 'audio-convert':
-        return <AudioConvertTool active={active} />;
-      case 'image-manager':
-        return (
-          <ImageManagerTool
-            active={active}
-            settings={settings}
-            onSettingsChange={saveImageManagerSettings}
-            pending={pending}
-            clearPending={clearDelivered}
-          />
-        );
-      case 'service-manager':
-        return (
-          <ServiceManagerTool
-            active={active}
-            highlightLevels={settings.serviceLogHighlightLevels}
-            setHighlightLevels={(value) =>
-              setSettings((current) => ({ ...current, serviceLogHighlightLevels: value }))
-            }
-            collapseLines={settings.serviceLogCollapseLines}
-            setCollapseLines={(value) =>
-              setSettings((current) => ({ ...current, serviceLogCollapseLines: value }))
-            }
-            taskNotificationMode={settings.taskNotificationMode}
-          />
-        );
-      case 'ports':
-        return <PortTool active={active} />;
-      case 'port-forwards':
-        return <PortForwardTool active={active} />;
-      case 'network-test':
-        return (
-          <NetworkTestTool active={active} taskNotificationMode={settings.taskNotificationMode} />
-        );
-      case 'ssh-files':
-        return (
-          <SshFilesTool
-            active={active}
-            locate={sshLocate?.tabId === tab.id ? sshLocate.locate : null}
-            onCompareSourceChange={diffSourceReporterForTab(tab.id)}
-          />
-        );
-      case 'settings':
-        return (
-          <SettingsPage
-            settings={settings}
-            setSettings={setSettings}
-            setThemeMode={setSettingsWithThemeTransition}
-            onConfigReplaced={(config) => {
-              setSettingsWithThemeTransition(config);
-              void i18n.changeLanguage(config.language || 'zh-CN');
-              void SetAutoCheckEnabled(config.autoCheckUpdates);
-            }}
-            tools={tools}
-            toolTabCounts={toolTabCounts}
-            onCloseToolTabs={closeToolTabs}
-            commandRequest={settingsCommandRequest}
-            onCommandRequestHandled={(id) =>
-              setSettingsCommandRequest((current) => (current?.id === id ? null : current))
-            }
-            flushSettingsSave={flushSettingsSave}
-          />
-        );
-      default:
-        return null;
-    }
-  };
+  const onJsonAutoFormatChange = useCallback(
+    (jsonAutoFormatOnFill: boolean) =>
+      setSettings((current) => ({ ...current, jsonAutoFormatOnFill })),
+    [],
+  );
+  const onTimeSaveResults = useCallback(
+    (timeResultOrder: string[], hiddenTimeResults: string[]) =>
+      setSettings((current) => ({ ...current, timeResultOrder, hiddenTimeResults })),
+    [],
+  );
+  const onTimeWeekStartChange = useCallback(
+    (timeWeekStart: 'monday' | 'sunday') =>
+      setSettings((current) => ({ ...current, timeWeekStart })),
+    [],
+  );
+  const onNtpServersChange = useCallback(
+    (ntpServers: string[]) => setSettings((current) => ({ ...current, ntpServers })),
+    [],
+  );
+  const onTextAlwaysShowSearchChange = useCallback(
+    (textAlwaysShowSearch: boolean) =>
+      setSettings((current) => ({ ...current, textAlwaysShowSearch })),
+    [],
+  );
+  const onTextGeneratorSourcesChange = useCallback(
+    (textGeneratorSources: Settings['textGeneratorSources']) =>
+      setSettings((current) => ({ ...current, textGeneratorSources })),
+    [],
+  );
+  const onServiceLogHighlightChange = useCallback(
+    (serviceLogHighlightLevels: boolean) =>
+      setSettings((current) => ({ ...current, serviceLogHighlightLevels })),
+    [],
+  );
+  const onServiceLogCollapseLinesChange = useCallback(
+    (serviceLogCollapseLines: number) =>
+      setSettings((current) => ({ ...current, serviceLogCollapseLines })),
+    [],
+  );
+  const onSettingsCommandRequestHandled = useCallback(
+    (id: number) => setSettingsCommandRequest((current) => (current?.id === id ? null : current)),
+    [],
+  );
+  const onSettingsConfigReplaced = useCallback(
+    (config: Settings) => {
+      setSettingsWithThemeTransition(config);
+      void i18n.changeLanguage(config.language || 'zh-CN');
+      void SetAutoCheckEnabled(config.autoCheckUpdates);
+    },
+    [i18n, setSettingsWithThemeTransition],
+  );
+  const emptyDiffCandidates = useMemo<{ id: string; label: string }[]>(() => [], []);
+  const emptyTimeList = useMemo<string[]>(() => [], []);
+  const emptyTextGenSources = useMemo<NonNullable<Settings['textGeneratorSources']>>(() => [], []);
   const tabBar = (
     <WorkspaceTabBar
       tabs={workspace.tabs}
@@ -1399,15 +1149,79 @@ function AppShell() {
             ref={workspaceElRef}
           >
             <WorkspaceContentBoundaryProvider boundaryRef={workspaceElRef}>
-            {workspace.tabs.map((tab) => (
-              <ToolSlot key={tab.id} className={toolSlotClass(tab.id === workspace.activeId)}>
-                <WorkspaceTabTitleContext.Provider value={reporterForTab(tab.id)}>
-                  <ToolFreshFocusContext.Provider value={freshToolTabIdsRef.current.has(tab.id)}>
-                    <Suspense fallback={null}>{renderWorkspaceTab(tab)}</Suspense>
-                  </ToolFreshFocusContext.Provider>
-                </WorkspaceTabTitleContext.Provider>
-              </ToolSlot>
-            ))}
+            {workspace.tabs.map((tab) => {
+              const needsFullSettings =
+                tab.kind === 'settings' || tab.toolId === 'image-manager';
+              const compareReporter =
+                tab.toolId === 'json' || tab.toolId === 'text' || tab.toolId === 'ssh-files'
+                  ? diffSourceReporterForTab(tab.id)
+                  : undefined;
+              return (
+                <ToolSlot key={tab.id} className={toolSlotClass(tab.id === workspace.activeId)}>
+                  <WorkspaceTabTitleContext.Provider value={reporterForTab(tab.id)}>
+                    <ToolFreshFocusContext.Provider value={freshToolTabIdsRef.current.has(tab.id)}>
+                      <Suspense fallback={null}>
+                        <WorkspaceTabBody
+                          tab={tab}
+                          active={tab.id === workspace.activeId}
+                          pending={pendingFor(tab.id)}
+                          theme={theme}
+                          enabledTools={enabledTools}
+                          romanize={romanize}
+                          diffCandidates={
+                            tab.toolId === 'diff' ? diffCandidates : emptyDiffCandidates
+                          }
+                          sshLocate={
+                            tab.toolId === 'ssh-files' && sshLocate?.tabId === tab.id
+                              ? sshLocate.locate
+                              : null
+                          }
+                          compareSourceReporter={compareReporter}
+                          jsonAutoFormatOnFill={settings.jsonAutoFormatOnFill !== false}
+                          timeResultOrder={settings.timeResultOrder ?? emptyTimeList}
+                          timeHiddenResults={settings.hiddenTimeResults ?? emptyTimeList}
+                          timeWeekStart={
+                            settings.timeWeekStart === 'sunday' ? 'sunday' : 'monday'
+                          }
+                          ntpServers={settings.ntpServers ?? emptyTimeList}
+                          textAlwaysShowSearch={settings.textAlwaysShowSearch === true}
+                          textGeneratorSources={
+                            settings.textGeneratorSources ?? emptyTextGenSources
+                          }
+                          serviceLogHighlightLevels={settings.serviceLogHighlightLevels}
+                          serviceLogCollapseLines={settings.serviceLogCollapseLines}
+                          taskNotificationMode={settings.taskNotificationMode}
+                          fullSettings={needsFullSettings ? settings : undefined}
+                          toolTabCounts={tab.kind === 'settings' ? toolTabCounts : undefined}
+                          settingsCommandRequest={
+                            tab.kind === 'settings' ? settingsCommandRequest : undefined
+                          }
+                          onSelectTool={openTool}
+                          onOpenSettings={openSettingsTab}
+                          onClearPending={clearDelivered}
+                          onCompareContent={fillActiveDiffFromTab}
+                          onJsonAutoFormatChange={onJsonAutoFormatChange}
+                          onTimeSaveResults={onTimeSaveResults}
+                          onTimeWeekStartChange={onTimeWeekStartChange}
+                          onNtpServersChange={onNtpServersChange}
+                          onTextAlwaysShowSearchChange={onTextAlwaysShowSearchChange}
+                          onTextGeneratorSourcesChange={onTextGeneratorSourcesChange}
+                          onImageManagerSettingsChange={saveImageManagerSettings}
+                          onServiceLogHighlightChange={onServiceLogHighlightChange}
+                          onServiceLogCollapseLinesChange={onServiceLogCollapseLinesChange}
+                          onSettingsChange={setSettings}
+                          onThemeModeChange={setSettingsWithThemeTransition}
+                          onConfigReplaced={onSettingsConfigReplaced}
+                          onCloseToolTabs={closeToolTabs}
+                          onSettingsCommandRequestHandled={onSettingsCommandRequestHandled}
+                          flushSettingsSave={flushSettingsSave}
+                        />
+                      </Suspense>
+                    </ToolFreshFocusContext.Provider>
+                  </WorkspaceTabTitleContext.Provider>
+                </ToolSlot>
+              );
+            })}
             </WorkspaceContentBoundaryProvider>
           </main>
         </div>
@@ -1428,62 +1242,7 @@ function AppShell() {
           onClose={() => setRenameTabId(null)}
         />
       ) : null}
-      <Dialog
-        open={sshHostKeyPrompt !== null}
-        onOpenChange={(open) => {
-          if (!open) respondSSHHostKeyPrompt(false);
-        }}
-      >
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>{t('sshHostKeyDialog.title')}</DialogTitle>
-            {sshHostKeyPrompt ? (
-              <DialogDescription render={<div />} className="space-y-3">
-                <p className="m-0">
-                  {t(
-                    sshHostKeyPrompt.changed
-                      ? 'sshHostKeyDialog.changedDescription'
-                      : 'sshHostKeyDialog.unknownDescription',
-                    { address: sshHostKeyPrompt.address },
-                  )}
-                </p>
-                {sshHostKeyPrompt.knownFingerprints.length > 0 ? (
-                  <div className="grid gap-1.5">
-                    <span className="text-xs font-medium text-foreground">
-                      {t('sshHostKeyDialog.knownFingerprints')}
-                    </span>
-                    {sshHostKeyPrompt.knownFingerprints.map((fingerprint) => (
-                      <code
-                        key={fingerprint}
-                        className="break-all rounded-md border bg-muted/30 px-2 py-1 text-xs"
-                      >
-                        {fingerprint}
-                      </code>
-                    ))}
-                  </div>
-                ) : null}
-                <div className="grid gap-1.5">
-                  <span className="text-xs font-medium text-foreground">
-                    {t('sshHostKeyDialog.currentFingerprint')}
-                  </span>
-                  <code className="break-all rounded-md border bg-muted/30 px-2 py-1 text-xs">
-                    {sshHostKeyPrompt.fingerprint}
-                  </code>
-                </div>
-                <p className="m-0 text-xs">{t('sshHostKeyDialog.verifyHint')}</p>
-              </DialogDescription>
-            ) : null}
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>
-              {t('sshHostKeyDialog.cancel')}
-            </DialogClose>
-            <Button onClick={() => respondSSHHostKeyPrompt(true)}>
-              {t(sshHostKeyPrompt?.changed ? 'sshHostKeyDialog.update' : 'sshHostKeyDialog.trust')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <SSHHostKeyDialog prompt={sshHostKeyPrompt} onRespond={respondSSHHostKeyPrompt} />
     </>
   );
 }

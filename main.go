@@ -56,11 +56,7 @@ func saveWindowState(s *windowState) {
 	if err != nil {
 		return
 	}
-	p := windowStatePath()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return
-	}
-	_ = os.WriteFile(p, b, 0o600)
+	_ = writeConfigAtomically(windowStatePath(), b)
 }
 
 const appName = "TinkerKit"
@@ -144,22 +140,15 @@ func main() {
 			ActivationPolicy: application.ActivationPolicyRegular,
 		},
 	})
-	imageService.setEventEmitter(func(name string, data any) {
+	emitEvent := func(name string, data any) {
 		_ = app.Event.Emit(name, data)
-	})
-	serviceManagerService.setEventEmitter(func(name string, data any) {
-		_ = app.Event.Emit(name, data)
-	})
-	jsonPipelineService.setEventEmitter(func(name string, data any) {
-		_ = app.Event.Emit(name, data)
-	})
-	networkTestService.setEventEmitter(func(name string, data any) {
-		_ = app.Event.Emit(name, data)
-	})
+	}
+	imageService.setEventEmitter(emitEvent)
+	serviceManagerService.setEventEmitter(emitEvent)
+	jsonPipelineService.setEventEmitter(emitEvent)
+	networkTestService.setEventEmitter(emitEvent)
 	serviceManagerService.start()
-	fileService.setEventEmitter(func(name string, data any) {
-		_ = app.Event.Emit(name, data)
-	})
+	fileService.setEventEmitter(emitEvent)
 
 	gh, err := githubprovider.New(githubprovider.Config{
 		Repository:    "northes/tinker-kit",

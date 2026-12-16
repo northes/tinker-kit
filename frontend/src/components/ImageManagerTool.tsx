@@ -119,6 +119,7 @@ import {
   toolHeaderControlClassName,
   useCheckboxDragSelect,
   useFocusOnActivate,
+  VirtualTableSpacerRow,
   type PendingAction,
 } from './shared';
 import { SSHProfileFormField } from './SSHProfileFormField';
@@ -1561,11 +1562,7 @@ export default function ImageManagerTool({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {imagePaddingTop > 0 ? (
-                    <tr>
-                      <td colSpan={5} style={{ height: imagePaddingTop, padding: 0 }} />
-                    </tr>
-                  ) : null}
+                  <VirtualTableSpacerRow height={imagePaddingTop} colSpan={5} />
                   {imageVirtualRows.map((virtualRow) => {
                     const row = filteredRows[virtualRow.index];
                     const operationRows = operationRowsFor(row);
@@ -1751,11 +1748,7 @@ export default function ImageManagerTool({
                       </ContextMenu>
                     );
                   })}
-                  {imagePaddingBottom > 0 ? (
-                    <tr>
-                      <td colSpan={5} style={{ height: imagePaddingBottom, padding: 0 }} />
-                    </tr>
-                  ) : null}
+                  <VirtualTableSpacerRow height={imagePaddingBottom} colSpan={5} />
                 </TableBody>
               </Table>
             </ScrollArea>

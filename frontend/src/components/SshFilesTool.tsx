@@ -81,6 +81,7 @@ import {
   ToolSearchField,
   toolHeaderControlClassName,
   useCheckboxDragSelect,
+  VirtualTableSpacerRow,
 } from './shared';
 import {
   archiveStem,
@@ -1955,11 +1956,7 @@ export default function SshFilesTool({ active, locate = null, onCompareSourceCha
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filePaddingTop > 0 ? (
-                      <tr>
-                        <td colSpan={5} style={{ height: filePaddingTop, padding: 0 }} />
-                      </tr>
-                    ) : null}
+                    <VirtualTableSpacerRow height={filePaddingTop} colSpan={5} />
                     {fileVirtualRows.map((virtualRow) => {
                       const entry = sortedEntries[virtualRow.index];
                       const operationPaths = operationPathsFor(entry.path);
@@ -2221,11 +2218,7 @@ export default function SshFilesTool({ active, locate = null, onCompareSourceCha
                         </ContextMenu>
                       );
                     })}
-                    {filePaddingBottom > 0 ? (
-                      <tr>
-                        <td colSpan={5} style={{ height: filePaddingBottom, padding: 0 }} />
-                      </tr>
-                    ) : null}
+                    <VirtualTableSpacerRow height={filePaddingBottom} colSpan={5} />
                   </TableBody>
                 </Table>
               )}

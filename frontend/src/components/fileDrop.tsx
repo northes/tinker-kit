@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
 import type { Icon } from './shared';
 import { ReadFile } from '../../bindings/tinkerkit/fileservice';
 import type { LocalFile } from '../../bindings/tinkerkit/models';
-import './fileDrop.css';
+import '../styles/tools/file-drop.css';
 
 export type LocalFilePickOptions = {
   Title?: string;

@@ -45,7 +45,7 @@ import {
   ToolLayoutContent,
   ToolLayoutFooter,
   ToolLayoutToolbar,
-  type Icon,
+  toolStateStatusIconClass,
 } from './shared';
 import { ScrollArea } from './ui/scroll-area';
 import {
@@ -163,10 +163,7 @@ function buildPreviewRequest(
   };
 }
 
-// 空态用已安装的 lucide 收件箱，避开侧栏 Waveform；ToolEmptyState 只接受 phosphor 图标。
-const emptyStateIcon = (({ className }: { className?: string }) => (
-  <LuInbox className={className} aria-hidden />
-)) as unknown as Icon;
+const emptyStateIcon = <LuInbox className={toolStateStatusIconClass} aria-hidden />;
 
 function ToolbarSelect({
   id,

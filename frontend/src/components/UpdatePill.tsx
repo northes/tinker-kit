@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { InstallUpdate, RestartApp } from '../../bindings/tinkerkit/updateservice';
 import { formatBackendError } from '../lib/backend-error';
 import { toast } from './ui/toast';
-import './UpdatePill.css';
+import '../styles/tools/update-pill.css';
 
 type PillState = 'checking' | 'available' | 'downloading' | 'applying' | 'restarting';
 const payload = (event: any) => event?.data ?? event;

@@ -51,7 +51,7 @@ import {
 } from './shared';
 import {toast} from './ui/toast';
 import FileDropEmpty, {readLocalFile, useFileDrop} from './fileDrop';
-import './ImageTool.css';
+import '../styles/tools/image.css';
 
 type SizeMode = 'crop' | 'expand';
 type Rect = { x: number; y: number; w: number; h: number };

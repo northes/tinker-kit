@@ -27,6 +27,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { jsonTableChildPath } from '../../lib/json-table-expansion';
+import { VirtualTableSpacerRow } from '../shared';
 import {
   canPivotJsonTableField,
   getJsonTableCellValue,
@@ -236,11 +237,7 @@ const JsonTableVirtualRows = memo(function JsonTableVirtualRows({
 
   return (
     <>
-      {paddingTop > 0 ? (
-        <tr aria-hidden>
-          <td colSpan={colSpan} style={{ height: paddingTop, padding: 0 }} />
-        </tr>
-      ) : null}
+      <VirtualTableSpacerRow height={paddingTop} colSpan={colSpan} />
       {virtualRows.map((virtualRow) => {
         const row = rows[virtualRow.index]!;
         const stripe = virtualRow.index % 2 === 1;
@@ -270,11 +267,7 @@ const JsonTableVirtualRows = memo(function JsonTableVirtualRows({
           </TableRow>
         );
       })}
-      {paddingBottom > 0 ? (
-        <tr aria-hidden>
-          <td colSpan={colSpan} style={{ height: paddingBottom, padding: 0 }} />
-        </tr>
-      ) : null}
+      <VirtualTableSpacerRow height={paddingBottom} colSpan={colSpan} />
     </>
   );
 });
