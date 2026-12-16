@@ -105,13 +105,13 @@ function browserContext() {
 const paths = (context) => Array.from(context.entries, (entry) => entry.path);
 
 function listingContext() {
-  const componentFile = new URL('../SshFilesTool.tsx', import.meta.url);
+  const componentFile = new URL('./useSshFileSort.ts', import.meta.url);
   const component = ts.createSourceFile(
     componentFile.pathname,
     readFileSync(componentFile, 'utf8'),
     ts.ScriptTarget.Latest,
     true,
-    ts.ScriptKind.TSX,
+    ts.ScriptKind.TS,
   );
   const names = [
     'activeSearchSort',
@@ -139,6 +139,7 @@ function listingContext() {
     sortKey: 'name',
     sortDirection: 'desc',
     i18n: { language: 'zh-CN' },
+    language: 'zh-CN',
     sizeValues: {},
     useMemo: (factory) => factory(),
     setSearchSort: (sort) => {

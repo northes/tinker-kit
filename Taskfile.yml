@@ -153,7 +153,7 @@ tasks:
   test:json-repair:
     summary: Checks JSON repair handling
     cmds:
-      - go test {{.GO_TEST_FLAGS}} . -run TestRepairJSON
+      - go test {{.GO_TEST_FLAGS}} ./internal/jsonpipeline -run TestRepairJSON
 
   gp:
     summary: push to all remote repos
