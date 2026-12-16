@@ -1157,6 +1157,11 @@ interface ColorPickerFormatSelectProps
     Omit<React.ComponentProps<typeof Select>, "value" | "onValueChange">,
     Pick<React.ComponentProps<typeof SelectTrigger>, "size" | "className"> {}
 
+const COLOR_FORMAT_ITEMS = colorFormats.map((fmt) => ({
+  value: fmt,
+  label: fmt.toUpperCase(),
+}));
+
 function ColorPickerFormatSelect(props: ColorPickerFormatSelectProps) {
   const { size, disabled, className, ...selectProps } = props;
 
@@ -1182,6 +1187,7 @@ function ColorPickerFormatSelect(props: ColorPickerFormatSelectProps) {
     <Select
       data-slot="color-picker-format-select"
       {...selectProps}
+      items={COLOR_FORMAT_ITEMS}
       value={format}
       onValueChange={onFormatChange}
       disabled={isDisabled}
