@@ -6,6 +6,9 @@
 import * as audioconvert$0 from "./internal/audioconvert/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as image$0 from "./internal/image/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as jsonpipeline$0 from "./internal/jsonpipeline/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -16,6 +19,12 @@ import * as port$0 from "./internal/port/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as servicemanager$0 from "./internal/servicemanager/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as ssh$0 from "./internal/ssh/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as sshfile$0 from "./internal/sshfile/models.js";
 
 export type AudioExportRequest = audioconvert$0.ExportRequest;
 
@@ -109,153 +118,27 @@ export interface Config {
     "portColumnWidths": PortColumnWidths;
 }
 
-/**
- * ConnectionTestStep 是「测试连接」面板的一步结果。Key 对应 locale 中的步骤名，
- * Error 为空表示该步通过，Skipped 表示上一步已失败、本步未执行。
- */
-export interface ConnectionTestStep {
-    "key": string;
-    "error": string;
-    "skipped": boolean;
-}
+export type ConnectionTestStep = image$0.ConnectionTestStep;
 
 export type DockerContainerDetail = servicemanager$0.DockerContainerDetail;
 
 export type DockerContainerSize = servicemanager$0.DockerContainerSize;
 
-export interface DockerDeleteFailure {
-    "imageID": string;
-    "error": string;
-}
+export type DockerDeleteResult = image$0.DockerDeleteResult;
 
-export interface DockerDeleteResult {
-    "deleted": string[] | null;
-    "failed": DockerDeleteFailure[] | null;
-}
+export type DockerDeleteTarget = image$0.DockerDeleteTarget;
 
-/**
- * DockerDeleteTarget 固定删除确认时看到的镜像及其 digest。
- */
-export interface DockerDeleteTarget {
-    "imageID": string;
-    "expectedDigest"?: string;
-}
+export type DockerImage = image$0.DockerImage;
 
-export interface DockerHealthcheck {
-    "test": string[] | null;
-    "interval": string;
-    "timeout": string;
-    "startPeriod": string;
-    "retries": number;
-}
+export type DockerImageBatchResult = image$0.DockerImageBatchResult;
 
-export interface DockerImage {
-    "id": string;
-    "name": string;
-    "tags": string[] | null;
-    "repository": string;
-    "digest": string;
-    "mediaType": string;
-    "sizeType": string;
-    "size": string;
-    "sizeBytes": number;
-    "createdAt": string;
-    "platforms": RegistryPlatform[] | null;
-}
+export type DockerImageDetail = image$0.DockerImageDetail;
 
-export interface DockerImageBatchResult {
-    "succeeded": string[] | null;
-    "failed": DockerImageOperationFailure[] | null;
-}
+export type DockerImageReferenceChange = image$0.DockerImageReferenceChange;
 
-export interface DockerImageDetail {
-    "id": string;
-    "name": string;
-    "tags": string[] | null;
-    "size": number;
-    "createdAt": string;
-    "architecture": string;
-    "os": string;
-    "labels": { [_ in string]?: string } | null;
-    "command": string[] | null;
-    "entrypoint": string[] | null;
-    "repository": string;
-    "digest": string;
-    "mediaType": string;
-    "sizeType": string;
-    "manifest": RegistryManifest | null;
-    "index": RegistryIndex | null;
-    "metadata": DockerImageMetadata;
-    "layers": DockerImageLayer[] | null;
-    "runtime": DockerRuntimeConfig;
-    "rawManifest": string;
-}
+export type DockerOperationResult = image$0.DockerOperationResult;
 
-export interface DockerImageLayer {
-    "size": number;
-    "digest": string;
-    "mediaType": string;
-}
-
-export interface DockerImageMetadata {
-    "createdAt": string;
-    "architecture": string;
-    "os": string;
-    "osVersion": string;
-    "variant": string;
-    "author": string;
-    "dockerVersion": string;
-    "container": string;
-    "configDigest": string;
-    "rootfsType": string;
-    "diffIDs": string[] | null;
-}
-
-export interface DockerImageOperationFailure {
-    "image": string;
-    "error": string;
-}
-
-/**
- * DockerImageReferenceChange 描述一个镜像引用变更。Source 和 Target
- * 都是传给 Docker CLI 的独立镜像引用，不经过 shell 拼接。
- */
-export interface DockerImageReferenceChange {
-    "source": string;
-    "target": string;
-}
-
-export interface DockerOperationResult {
-    "success": boolean;
-    "image": string;
-    "output": string;
-    "error": string;
-}
-
-export interface DockerRuntimeConfig {
-    "user": string;
-    "workingDir": string;
-    "env": string[] | null;
-    "exposedPorts": string[] | null;
-    "volumes": string[] | null;
-    "stopSignal": string;
-    "shell": string[] | null;
-    "command": string[] | null;
-    "entrypoint": string[] | null;
-    "healthcheck": DockerHealthcheck | null;
-    "tty": boolean;
-    "openStdin": boolean;
-    "networkDisabled": boolean;
-}
-
-export interface DockerStatus {
-    "available": boolean;
-    "cliPath": string;
-    "version": string;
-    "error": string;
-    "localArchitecture": string;
-    "architecture": string;
-}
+export type DockerStatus = image$0.DockerStatus;
 
 /**
  * FileSource 是 SSH 文件管理中的可浏览源；同一连接可被多个源引用。
@@ -268,62 +151,13 @@ export interface FileSource {
     "favoritePaths"?: string[] | null;
 }
 
-export interface FileTask {
-    "id": string;
-    "type": string;
-    "sourceID": string;
-    "status": string;
-    "stage": string;
-    "current"?: string;
-    "target"?: string;
-    "paths"?: string[] | null;
-    "batch"?: boolean;
-    "conflicts"?: string[] | null;
-    "completed": number;
-    "total": number;
-    "files": number;
-    "doneFiles": number;
-    "error"?: string;
-    "createdAt": string;
-    "updatedAt": string;
-}
+export type FileTaskSnapshot = sshfile$0.FileTaskSnapshot;
 
-export interface FileTaskSnapshot {
-    "revision": number;
-    "tasks": FileTask[] | null;
-}
+export type ImageExportResult = image$0.ImageExportResult;
 
-export interface ImageExportResult {
-    "started": number;
-    "snapshot": ImageTaskSnapshot;
-}
+export type ImageImportEntry = image$0.ImageImportEntry;
 
-/**
- * ImageImportEntry 是包内一条引用；Image 标识 manifest 或 OCI 根描述符的位置。
- */
-export interface ImageImportEntry {
-    "path": string;
-    "image": number;
-    "reference": string;
-    "target": string;
-    "fingerprint": string;
-    "platforms": string[] | null;
-    "conflict": boolean;
-}
-
-/**
- * 拉取凭据仅用于当前任务，不写入来源配置或任务快照。
- */
-export interface ImagePullOptions {
-    "username": string;
-    "password": string;
-    "platform": string;
-
-    /**
-     * Relay 为 true 时，SSH 来源改为在本机拉取并流式传输到目标（本机中转）。
-     */
-    "relay": boolean;
-}
+export type ImagePullOptions = image$0.ImagePullOptions;
 
 export interface ImageSource {
     "id": string;
@@ -345,28 +179,7 @@ export interface ImageSource {
     "registryRepositories"?: string[] | null;
 }
 
-export interface ImageTask {
-    "id": string;
-    "type": string;
-    "sourceID": string;
-    "imageID": string;
-    "status": string;
-    "stage": string;
-    "progressUnit": string;
-    "completed": number;
-    "total": number;
-    "totalEstimated": boolean;
-    "bytes": number;
-    "error"?: string;
-    "path"?: string;
-    "createdAt": string;
-    "updatedAt": string;
-}
-
-export interface ImageTaskSnapshot {
-    "revision": number;
-    "tasks": ImageTask[] | null;
-}
+export type ImageTaskSnapshot = image$0.ImageTaskSnapshot;
 
 export interface JSONConvertError {
     "code": string;
@@ -573,77 +386,17 @@ export interface ReadPipelineTableRequest {
     "limit": number;
 }
 
-export interface RegistryDescriptor {
-    "mediaType": string;
-    "digest": string;
-    "size": number;
-    "platform": RegistryPlatform | null;
-}
+export type RemoteDirectoryListing = sshfile$0.RemoteDirectoryListing;
 
-export interface RegistryIndex {
-    "schemaVersion": number;
-    "mediaType": string;
-    "manifests": RegistryDescriptor[] | null;
-}
+export type RemoteFileEntry = sshfile$0.RemoteFileEntry;
 
-export interface RegistryManifest {
-    "schemaVersion": number;
-    "mediaType": string;
-    "config": RegistryDescriptor;
-    "layers": RegistryDescriptor[] | null;
-}
+export type RemoteFileOperationResult = sshfile$0.RemoteFileOperationResult;
 
-export interface RegistryPlatform {
-    "architecture": string;
-    "os": string;
-    "variant": string;
-}
+export type RemoteImageFile = sshfile$0.RemoteImageFile;
 
-/**
- * RemoteDirectoryListing 是一次远程目录读取结果，Path 为实际列出的绝对路径。
- * 请求路径为空时 Path 为 SFTP 工作目录（通常是 SSH 登录目录），而不是 "/"。
- */
-export interface RemoteDirectoryListing {
-    "path": string;
-    "entries": RemoteFileEntry[] | null;
-}
+export type RemoteTextFile = sshfile$0.RemoteTextFile;
 
-export interface RemoteFileEntry {
-    "name": string;
-    "path": string;
-    "isDir": boolean;
-    "isSymlink": boolean;
-    "size": number;
-    "modifiedAt": string;
-    "createdAt": string;
-}
-
-export interface RemoteFileOperationResult {
-    "conflicts"?: string[] | null;
-}
-
-/**
- * RemoteImageFile 是可直接用于 img 的远程图片内容及元数据。
- */
-export interface RemoteImageFile {
-    "name": string;
-    "mimeType": string;
-    "size": number;
-    "dataURL": string;
-}
-
-export interface RemoteTextFile {
-    "content": string;
-    "revision": string;
-    "truncated": boolean;
-}
-
-/**
- * SSHConfigHost 是 ~/.ssh/config 中可以直接交给系统 ssh 的 Host 别名。
- */
-export interface SSHConfigHost {
-    "alias": string;
-}
+export type SSHConfigHost = ssh$0.ConfigHost;
 
 /**
  * SSHConnection 是一次 SSH 拨号的连接参数，也是跳板机链每一跳的单位。
@@ -664,18 +417,7 @@ export interface SSHConnection {
     "jumpProfileID": string;
 }
 
-/**
- * SSHKnownHost 是应用内 known_hosts 中的一条可管理记录。
- */
-export interface SSHKnownHost {
-    "id": string;
-    "hosts": string;
-    "keyType": string;
-    "publicKey": string;
-    "fingerprint": string;
-    "comment"?: string;
-    "marker"?: string;
-}
+export type SSHKnownHost = ssh$0.KnownHost;
 
 /**
  * SSHProfile 是应用全局复用的 SSH 连接配置。JumpProfileID 指向另一条配置，

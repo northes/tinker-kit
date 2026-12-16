@@ -16,9 +16,6 @@ export function DeleteSSHKnownHost(id: string): $CancellablePromise<void> {
     return $Call.ByID(3637395851, id);
 }
 
-/**
- * DeleteSSHProfile 有意保留工具引用，让界面显示并修复失效配置，而不是静默删除来源。
- */
 export function DeleteSSHProfile(id: string): $CancellablePromise<void> {
     return $Call.ByID(2802201951, id);
 }
@@ -52,10 +49,6 @@ export function GetNetworkTestSources(): $CancellablePromise<$models.NetworkTest
     return $Call.ByID(165958089);
 }
 
-/**
- * GetSSHConfigProfiles 返回机器 OpenSSH 配置展开后的连接参数。导入配置由应用直接建立
- * SSH 连接，因此不会暴露无法映射到当前字段的高级指令。
- */
 export function GetSSHConfigProfiles(): $CancellablePromise<$models.SSHProfile[] | null> {
     return $Call.ByID(801529333);
 }
@@ -78,17 +71,10 @@ export function ImportConfig(): $CancellablePromise<$models.Config | null> {
     return $Call.ByID(3865347940);
 }
 
-/**
- * ImportSSHConfigProfile 从一个本机 alias 创建参数快照。
- */
 export function ImportSSHConfigProfile(alias: string): $CancellablePromise<$models.SSHProfile> {
     return $Call.ByID(390428579, alias);
 }
 
-/**
- * ImportSSHProfilesFromLocal 把本机全部可映射 Host 写入应用配置，只持久化一次。
- * 仅 origin 为 ssh-config 且 originAlias 相同的配置被覆盖；手动配置和本机已删除的历史条目保持不动。
- */
 export function ImportSSHProfilesFromLocal(): $CancellablePromise<$models.SSHProfileImportResult> {
     return $Call.ByID(568799517);
 }
@@ -107,9 +93,6 @@ export function LogFilterHistory(action: string, query: string): $CancellablePro
     return $Call.ByID(409181351, action, query);
 }
 
-/**
- * RefreshSSHConfigProfile 只更新本机导入配置的连接字段，保留应用 ID 和显示名称。
- */
 export function RefreshSSHConfigProfile(id: string): $CancellablePromise<$models.SSHProfile> {
     return $Call.ByID(2412120351, id);
 }
@@ -158,11 +141,6 @@ export function SaveNetworkTestSources(sources: $models.NetworkTestSource[] | nu
     return $Call.ByID(1012999722, sources);
 }
 
-/**
- * SaveSSHProfile 只保存一个配置，不要求调用方提交完整应用配置。
- * 本机导入配置的连接字段与手动配置一样可编辑；来源身份仍由导入关系保持，
- * 从本机覆盖连接字段走 RefreshSSHConfigProfile 或 ImportSSHProfilesFromLocal。
- */
 export function SaveSSHProfile(profile: $models.SSHProfile): $CancellablePromise<$models.SSHProfile> {
     return $Call.ByID(4015880169, profile);
 }
@@ -181,10 +159,6 @@ export function SetTaskSettings(taskConcurrency: number, chunkConcurrency: numbe
     return $Call.ByID(929767629, taskConcurrency, chunkConcurrency, notificationMode);
 }
 
-/**
- * TestSSHProfile 使用后续 SSH 工具共用的连接链完成握手测试；草稿配置的跳板机
- * 仍从已保存配置中解析。
- */
 export function TestSSHProfile(profile: $models.SSHProfile): $CancellablePromise<void> {
     return $Call.ByID(22431840, profile);
 }

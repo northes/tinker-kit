@@ -1,665 +1,303 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"errors"
-	"fmt"
-	"io"
-	"os"
-	"path"
 	"path/filepath"
-	"sort"
-	"strconv"
-	"strings"
-	"time"
+	"sync"
 
-	"github.com/pkg/sftp"
-	"golang.org/x/crypto/ssh"
+	internalssh "tinkerkit/internal/ssh"
+	"tinkerkit/internal/sshfile"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-const (
-	fileTaskTypeUpload           = "upload"
-	fileTaskTypeDownload         = "download"
-	fileTaskTypeSize             = "size"
-	fileTaskTypeCopy             = "copy"
-	fileTaskTypeMove             = "move"
-	fileTaskTypeExtract          = "extract"
-	fileTaskTypeCompress         = "compress"
-	fileTaskQueued               = "queued"
-	fileTaskScanning             = "scanning"
-	fileTaskRunning              = "running"
-	fileTaskSuccess              = "success"
-	fileTaskFailed               = "failed"
-	fileTaskCanceled             = "canceled"
-	fileTaskConflict             = "conflict"
-	fileTasksEventName           = "ssh-files:tasks"
-	directoryLoadingEventName    = "ssh-files:directory-loading"
-	remoteSearchResultsEventName = "ssh-files:search-results"
-)
+type RemoteImageFile = sshfile.RemoteImageFile
+type FileTask = sshfile.FileTask
+type FileTaskSnapshot = sshfile.FileTaskSnapshot
+type RemoteFileEntry = sshfile.RemoteFileEntry
+type RemoteDirectoryListing = sshfile.RemoteDirectoryListing
+type RemoteFileOperationResult = sshfile.RemoteFileOperationResult
+type RemoteSearchBatch = sshfile.RemoteSearchBatch
+type RemoteTextFile = sshfile.RemoteTextFile
+type persistentSFTPSession = sshfile.PersistentSFTPSession
+type fileTaskState = sshfile.FileTaskState
 
-const (
-	remoteFileOperationCopy     = fileTaskTypeCopy
-	remoteFileOperationMove     = fileTaskTypeMove
-	remoteFileOperationRename   = "rename"
-	remoteFileOperationDelete   = "delete"
-	remoteFileOperationExtract  = fileTaskTypeExtract
-	remoteFileOperationCompress = fileTaskTypeCompress
-)
+var fileServiceCores sync.Map
 
-const (
-	remoteFileConflictAsk       = "ask"
-	remoteFileConflictOverwrite = "overwrite"
-	remoteFileConflictKeepBoth  = "keep-both"
-)
-
-const (
-	remoteFileSearchName           = "name"
-	remoteFileSearchContent        = "content"
-	remoteFileSearchScopeCurrent   = "current"
-	remoteFileSearchScopeRecursive = "recursive"
-	remoteFileSearchTimeout        = 5 * time.Minute
-)
-
-type RemoteFileEntry struct {
-	Name       string `json:"name"`
-	Path       string `json:"path"`
-	IsDir      bool   `json:"isDir"`
-	IsSymlink  bool   `json:"isSymlink"`
-	Size       int64  `json:"size"`
-	ModifiedAt string `json:"modifiedAt"`
-	CreatedAt  string `json:"createdAt"`
-}
-
-// RemoteDirectoryListing 是一次远程目录读取结果，Path 为实际列出的绝对路径。
-// 请求路径为空时 Path 为 SFTP 工作目录（通常是 SSH 登录目录），而不是 "/"。
-type RemoteDirectoryListing struct {
-	Path    string            `json:"path"`
-	Entries []RemoteFileEntry `json:"entries"`
-}
-
-type RemoteFileOperationResult struct {
-	Conflicts []string `json:"conflicts,omitempty"`
-}
-
-func (s *FileService) configSnapshot() Config {
-	if s.config == nil {
-		return defaultConfig()
+func toSSHFileSource(s FileSource) sshfile.FileSource {
+	return sshfile.FileSource{
+		ID:            s.ID,
+		Name:          s.Name,
+		SSHProfileID:  s.SSHProfileID,
+		DefaultPath:   s.DefaultPath,
+		FavoritePaths: append([]string(nil), s.FavoritePaths...),
 	}
-	return s.config.Get()
 }
 
-func copyFileSources(items []FileSource) []FileSource {
-	copied := append([]FileSource(nil), items...)
-	for index := range copied {
-		copied[index].FavoritePaths = append([]string(nil), items[index].FavoritePaths...)
+func fromSSHFileSource(s sshfile.FileSource) FileSource {
+	return FileSource{
+		ID:            s.ID,
+		Name:          s.Name,
+		SSHProfileID:  s.SSHProfileID,
+		DefaultPath:   s.DefaultPath,
+		FavoritePaths: append([]string(nil), s.FavoritePaths...),
 	}
-	return copied
 }
 
-func (s *FileService) GetFileSources() []FileSource {
-	return copyFileSources(s.configSnapshot().FileSources)
+func toSSHFileSources(items []FileSource) []sshfile.FileSource {
+	if items == nil {
+		return nil
+	}
+	out := make([]sshfile.FileSource, len(items))
+	for i, item := range items {
+		out[i] = toSSHFileSource(item)
+	}
+	return out
 }
 
-// SaveFileSources 只持久化文件工具元数据；SSH 凭据保存在 ConfigService.SSHProfiles，
-// 不会由此接口提交。
-func (s *FileService) SaveFileSources(sources []FileSource) error {
-	sources = copyFileSources(sources)
+func fromSSHFileSources(items []sshfile.FileSource) []FileSource {
+	if items == nil {
+		return nil
+	}
+	out := make([]FileSource, len(items))
+	for i, item := range items {
+		out[i] = fromSSHFileSource(item)
+	}
+	return out
+}
+
+type fileConfigStore struct {
+	config *ConfigService
+}
+
+func (s *fileConfigStore) Snapshot() sshfile.ConfigSnapshot {
+	if s == nil || s.config == nil {
+		cfg := defaultConfig()
+		return sshfile.ConfigSnapshot{
+			FileSources:          toSSHFileSources(cfg.FileSources),
+			SSHProfiles:          toSSHProfiles(cfg.SSHProfiles),
+			Language:             cfg.Language,
+			TaskConcurrency:      cfg.TaskConcurrency,
+			TaskChunkConcurrency: cfg.TaskChunkConcurrency,
+		}
+	}
+	cfg := s.config.Get()
+	return sshfile.ConfigSnapshot{
+		FileSources:          toSSHFileSources(cfg.FileSources),
+		SSHProfiles:          toSSHProfiles(cfg.SSHProfiles),
+		Language:             cfg.Language,
+		TaskConcurrency:      cfg.TaskConcurrency,
+		TaskChunkConcurrency: cfg.TaskChunkConcurrency,
+	}
+}
+
+func (s *fileConfigStore) UpdateFileSources(mutator func(sources []sshfile.FileSource, profiles []internalssh.Profile) ([]sshfile.FileSource, error)) error {
 	if s == nil || s.config == nil {
 		return userError("errors.common.configNotInitialized")
 	}
 	return s.config.updateConfigAllowDanglingRefs(func(cfg *Config) error {
-		profiles := make(map[string]struct{}, len(cfg.SSHProfiles))
-		for _, profile := range cfg.SSHProfiles {
-			profiles[profile.ID] = struct{}{}
+		next, err := mutator(toSSHFileSources(cfg.FileSources), toSSHProfiles(cfg.SSHProfiles))
+		if err != nil {
+			return toSSHMainError(err)
 		}
-		for index := range sources {
-			source := &sources[index]
-			source.ID = strings.TrimSpace(source.ID)
-			source.Name = strings.TrimSpace(source.Name)
-			source.SSHProfileID = strings.TrimSpace(source.SSHProfileID)
-			source.DefaultPath = strings.TrimSpace(source.DefaultPath)
-			if !validConfigValue(source.ID, 128) || source.Name == "" || !validTextValue(source.Name, 256) {
-				return userErrorParams("errors.sshFile.invalidFileSource", map[string]any{"id": source.ID})
-			}
-			if !validConfigValue(source.SSHProfileID, 128) {
-				return userErrorParams("errors.sshFile.invalidFileSourceSSHProfileID", map[string]any{"id": source.ID})
-			}
-			if _, ok := profiles[source.SSHProfileID]; !ok {
-				return userErrorParams("errors.sshFile.fileSourceSSHProfileMissing", map[string]any{"id": source.ID})
-			}
-			if source.DefaultPath != "" && !validPathValue(source.DefaultPath, 4096) {
-				return userErrorParams("errors.sshFile.invalidFileSourceDefaultPath", map[string]any{"id": source.ID})
-			}
-			source.FavoritePaths = normalizeFavoritePaths(source.FavoritePaths)
-		}
-		seen := make(map[string]struct{}, len(sources))
-		for _, source := range sources {
-			if _, ok := seen[source.ID]; ok {
-				return userErrorParams("errors.sshFile.duplicateFileSourceID", map[string]any{"id": source.ID})
-			}
-			seen[source.ID] = struct{}{}
-		}
-		cfg.FileSources = sources
+		cfg.FileSources = fromSSHFileSources(next)
 		return nil
 	})
 }
 
-func (s *FileService) sourceSnapshot(sourceID string) (FileSource, SSHConnection, error) {
-	cfg := s.configSnapshot()
-	var src FileSource
-	for _, candidate := range cfg.FileSources {
-		if candidate.ID == sourceID {
-			src = candidate
-			break
+func chooseDownloadTargetDialog(remotePaths []string, chooseDirectory bool) (string, error) {
+	app := application.Get()
+	if app == nil || app.Dialog == nil {
+		return "", userError("errors.common.notInitialized")
+	}
+	window := app.Window.Current()
+	if len(remotePaths) == 1 && !chooseDirectory {
+		filename := filepath.Base(remotePaths[0])
+		dialog := app.Dialog.SaveFile().SetFilename(filename).CanCreateDirectories(true)
+		if window != nil {
+			dialog.AttachToWindow(window)
 		}
+		return dialog.PromptForSingleSelection()
 	}
-	if src.ID == "" {
-		return FileSource{}, SSHConnection{}, userError("errors.sshFile.fileSourceNotFound")
+	dialog := app.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).CanCreateDirectories(true)
+	if window != nil {
+		dialog.AttachToWindow(window)
 	}
-	if src.SSHProfileID != "" {
-		for _, profile := range cfg.SSHProfiles {
-			if profile.ID == src.SSHProfileID {
-				return src, sshProfileToConnection(profile), nil
+	return dialog.PromptForSingleSelection()
+}
+
+func (s *FileService) sshFileCore() *sshfile.Service {
+	if s == nil {
+		return sshfile.NewService(sshfile.Options{})
+	}
+	if existing, ok := fileServiceCores.Load(s); ok {
+		core := existing.(*sshfile.Service)
+		if s.emitEvent != nil {
+			core.SetEventEmitter(s.emitEvent)
+		}
+		return core
+	}
+	var store sshfile.ConfigStore
+	if s.config != nil {
+		store = &fileConfigStore{config: s.config}
+	}
+	var acquireFn func(ctx context.Context) (func(), error)
+	if s.taskScheduler != nil {
+		sched := s.taskScheduler
+		acquireFn = func(ctx context.Context) (func(), error) {
+			if err := sched.Acquire(ctx); err != nil {
+				return nil, err
 			}
+			return sched.Release, nil
 		}
-		return FileSource{}, SSHConnection{}, userError("errors.sshFile.fileSourceSSHProfileNotFound")
 	}
-	return FileSource{}, SSHConnection{}, userError("errors.sshFile.fileSourceSSHProfileNotFound")
+	core := sshfile.NewService(sshfile.Options{
+		Store:                store,
+		AcquireTaskSlot:      acquireFn,
+		EmitEvent:            s.emitEvent,
+		ChooseDownloadTarget: chooseDownloadTargetDialog,
+		OpenLocalFolder:      openLocalFolder,
+		State: &sshfile.State{
+			SessionMu:    &s.sessionMu,
+			Sessions:     &s.sessions,
+			TaskMu:       &s.taskMu,
+			Tasks:        &s.tasks,
+			TaskOrder:    &s.taskOrder,
+			TaskRevision: &s.taskRevision,
+		},
+	})
+	actual, _ := fileServiceCores.LoadOrStore(s, core)
+	return actual.(*sshfile.Service)
+}
+
+func (s *FileService) setEventEmitter(emit func(string, any)) {
+	s.emitEvent = emit
+	if existing, ok := fileServiceCores.Load(s); ok {
+		existing.(*sshfile.Service).SetEventEmitter(emit)
+	}
+}
+
+func (s *FileService) shutdown() {
+	if s == nil {
+		return
+	}
+	s.sshFileCore().Shutdown()
+}
+
+func (s *FileService) finishFileTask(taskID string, err error) {
+	s.sshFileCore().FinishFileTask(taskID, err)
+}
+
+func copyFileSources(items []FileSource) []FileSource {
+	return fromSSHFileSources(sshfile.CopyFileSources(toSSHFileSources(items)))
 }
 
 func normalizedRemotePath(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "/"
-	}
-	if !strings.HasPrefix(value, "/") {
-		value = "/" + value
-	}
-	return path.Clean(value)
+	return sshfile.NormalizedRemotePath(value)
 }
 
-func resolveRemoteDirectory(client *sftp.Client, currentPath string) (string, error) {
-	if strings.TrimSpace(currentPath) != "" {
-		return normalizedRemotePath(currentPath), nil
-	}
-	wd, err := client.Getwd()
-	if err != nil {
-		return "", userErrorCause("errors.sshFile.readWorkingDirectoryFailed", err)
-	}
-	return normalizedRemotePath(wd), nil
+func (s *FileService) GetFileSources() []FileSource {
+	return fromSSHFileSources(s.sshFileCore().GetFileSources())
 }
 
-func remoteChild(parent, name string) string {
-	if parent == "/" {
-		return "/" + name
-	}
-	return path.Join(parent, name)
+func (s *FileService) SaveFileSources(sources []FileSource) error {
+	return toSSHMainError(s.sshFileCore().SaveFileSources(toSSHFileSources(sources)))
 }
 
-type uploadTransferTuning struct {
-	segmentSize int64
-	writeSize   int64
+func (s *FileService) ListRemoteFiles(ctx context.Context, sourceID, currentPath string, showHidden bool, requestID string) (RemoteDirectoryListing, error) {
+	listing, err := s.sshFileCore().ListRemoteFiles(ctx, sourceID, currentPath, showHidden, requestID)
+	return listing, toSSHMainError(err)
 }
 
-func remoteUploadTransferTuning(taskConcurrency, chunkConcurrency int) uploadTransferTuning {
-	lanes := int64(clampTaskLimit(taskConcurrency) * clampTaskLimit(chunkConcurrency))
-	window := remoteUploadWindowBudget / lanes
-	window = max(remoteUploadMinWindowSize, min(remoteUploadMaxWindowSize, window))
-	return uploadTransferTuning{segmentSize: window, writeSize: window}
+func (s *FileService) GetRemoteCreationTimes(ctx context.Context, sourceID string, remotePaths []string) (map[string]string, error) {
+	times, err := s.sshFileCore().GetRemoteCreationTimes(ctx, sourceID, remotePaths)
+	return times, toSSHMainError(err)
 }
 
-const remoteTarArchiveProbeAwk = `awk '
-$1 ~ /^-/ {
-	if ($2 ~ /^[0-9]+\/[0-9]+$/ && $3 ~ /^[0-9]+$/) {
-		total += $3
-		files++
-	} else if ($2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ && $5 ~ /^[0-9]+$/) {
-		total += $5
-		files++
-	}
-}
-END {
-	if (files == 0) {
-		exit 42
-	}
-	printf "%d\t%d\n", total, files
-}'`
-
-const remoteZipArchiveProbeAwk = `awk '
-$1 ~ /^[0-9]+$/ &&
-(
-	$2 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ ||
-	$2 ~ /^[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9]$/
-) &&
-$NF !~ /\/$/ {
-	total += $1
-	files++
-}
-END {
-	if (files == 0) {
-		exit 42
-	}
-	printf "%d\t%d\n", total, files
-}'`
-
-func remoteCommandError(stderr string, err error) error {
-	if err == nil {
-		return nil
-	}
-	if detail := strings.TrimSpace(stderr); detail != "" {
-		return fmt.Errorf("%s: %w", detail, err)
-	}
-	return err
-}
-
-func runRemoteCommandOutput(
-	ctx context.Context,
-	conn SSHConnection,
-	sshClient *ssh.Client,
-	command string,
-) ([]byte, error) {
-	var stdout bytes.Buffer
-	err := runRemoteCommandToWriter(ctx, conn, sshClient, command, &stdout)
-	return stdout.Bytes(), err
-}
-
-// runRemoteCommandToWriter 实时消费 stdout，并在返回前等待所有输出处理结束。
-func runRemoteCommandToWriter(
-	ctx context.Context,
-	conn SSHConnection,
-	sshClient *ssh.Client,
-	command string,
-	stdout io.Writer,
-) error {
-	if conn.Mode == "local" {
-		alias := strings.TrimSpace(conn.Alias)
-		if !validSSHHost(alias) {
-			return userError("errors.sshFile.invalidLocalSSHAlias")
-		}
-		process := newSystemSSHCommand(ctx, alias, command)
-		var stderr bytes.Buffer
-		process.Stdout = stdout
-		process.Stderr = &stderr
-		err := process.Run()
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return remoteCommandError(stderr.String(), err)
-	}
-	if sshClient == nil {
-		return userError("errors.sshFile.sessionNotEstablished")
-	}
-	session, err := sshClient.NewSession()
-	if err != nil {
-		return err
-	}
-	defer session.Close()
-	session.Stdout = stdout
-	var stderr bytes.Buffer
-	session.Stderr = &stderr
-	done := make(chan error, 1)
-	go func() {
-		done <- session.Run(command)
-	}()
-	select {
-	case err := <-done:
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return remoteCommandError(stderr.String(), err)
-	case <-ctx.Done():
-		_ = session.Close()
-		<-done
-		return ctx.Err()
-	}
-}
-
-func runRemoteCommand(
-	ctx context.Context,
-	conn SSHConnection,
-	sshClient *ssh.Client,
-	command string,
-) error {
-	_, err := runRemoteCommandOutput(ctx, conn, sshClient, command)
-	return err
-}
-
-func remoteCreationTimesCommand(remotePaths []string) string {
-	quotedPaths := make([]string, len(remotePaths))
-	for index, remotePath := range remotePaths {
-		quotedPaths[index] = shellQuote(remotePath)
-	}
-	return "for item in " + strings.Join(quotedPaths, " ") +
-		`; do stat -c %W -- "$item" 2>/dev/null || stat -f %B "$item" 2>/dev/null || printf '0\n'; done`
-}
-
-func parseRemoteCreationTimes(output []byte, count int) []string {
-	createdAt := make([]string, count)
-	for index, value := range strings.Fields(string(output)) {
-		if index >= count {
-			break
-		}
-		seconds, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || seconds <= 0 {
-			continue
-		}
-		createdAt[index] = time.Unix(seconds, 0).UTC().Format(time.RFC3339)
-	}
-	return createdAt
-}
-
-func remoteCreationTimes(
-	ctx context.Context,
-	conn SSHConnection,
-	sshClient *ssh.Client,
-	remotePaths []string,
-) ([]string, error) {
-	createdAt := make([]string, len(remotePaths))
-	if len(remotePaths) == 0 {
-		return createdAt, nil
-	}
-	output, err := runRemoteCommandOutput(ctx, conn, sshClient, remoteCreationTimesCommand(remotePaths))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		// 创建时间是可选元数据，远程 stat 不可用时仍返回目录列表。
-		return createdAt, nil
-	}
-	return parseRemoteCreationTimes(output, len(remotePaths)), nil
-}
-
-// ListRemoteFiles 列出远程目录。ctx 来自 Wails 绑定调用，前端取消时中断连接与读取；
-// requestID 只用于关联连接与读取阶段的加载事件。
-func (s *FileService) ListRemoteFiles(ctx context.Context, sourceID, currentPath string, showHidden bool, requestID string) (listing RemoteDirectoryListing, err error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	defer func() {
-		// Wails 已取消前端 Promise，再返回错误会触发全局 CancelledRejectionError。
-		if errors.Is(ctx.Err(), context.Canceled) {
-			listing, err = RemoteDirectoryListing{}, nil
-		}
-	}()
-	_, conn, err := s.sourceSnapshot(sourceID)
-	if err != nil {
-		return RemoteDirectoryListing{}, err
-	}
-
-	s.sessionMu.Lock()
-	cached := s.sessions[sourceID]
-	hasCachedSession := cached != nil && cached.connection == conn && !cached.retired
-	s.sessionMu.Unlock()
-	if !hasCachedSession {
-		s.emitDirectoryLoading(requestID, "connecting")
-	}
-	session, err := s.acquirePersistentSFTP(ctx, sourceID, conn)
-	if err != nil {
-		return RemoteDirectoryListing{}, err
-	}
-	defer s.releasePersistentSFTP(session)
-	s.emitDirectoryLoading(requestID, "loadingDirectory")
-	remotePath, err := resolveRemoteDirectory(session.sftp, currentPath)
-	if err != nil {
-		s.dropPersistentSFTPIfLost(sourceID, session, err)
-		return RemoteDirectoryListing{}, err
-	}
-	entries, err := session.sftp.ReadDirContext(ctx, remotePath)
-	if err != nil {
-		s.dropPersistentSFTPIfLost(sourceID, session, err)
-		return RemoteDirectoryListing{}, userErrorCause("errors.sshFile.readRemoteDirectoryFailed", err)
-	}
-	visibleEntries := make([]os.FileInfo, 0, len(entries))
-	for _, entry := range entries {
-		if !showHidden && strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		visibleEntries = append(visibleEntries, entry)
-	}
-	result := make([]RemoteFileEntry, 0, len(visibleEntries))
-	for _, entry := range visibleEntries {
-		entryPath := remoteChild(remotePath, entry.Name())
-		result = append(result, remoteFileEntryFromInfo(entryPath, entry, ""))
-	}
-	sort.SliceStable(result, func(i, j int) bool {
-		if result[i].IsDir != result[j].IsDir {
-			return result[i].IsDir
-		}
-		return strings.ToLower(result[i].Name) < strings.ToLower(result[j].Name)
-	})
-	return RemoteDirectoryListing{Path: remotePath, Entries: result}, nil
-}
-
-// emitDirectoryLoading 把连接、读取阶段同步给界面，requestID 用于忽略过期请求。
-func (s *FileService) emitDirectoryLoading(requestID, phase string) {
-	if requestID == "" || s.emitEvent == nil {
-		return
-	}
-	s.emitEvent(directoryLoadingEventName, map[string]string{
-		"requestID": requestID,
-		"phase":     phase,
-	})
-}
-
-// GetRemoteCreationTimes 在目录列表返回后补充可选的创建时间元数据。
-func (s *FileService) GetRemoteCreationTimes(ctx context.Context, sourceID string, remotePaths []string) (times map[string]string, err error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	defer func() {
-		if errors.Is(ctx.Err(), context.Canceled) {
-			times, err = nil, nil
-		}
-	}()
-	result := make(map[string]string, len(remotePaths))
-	if len(remotePaths) == 0 {
-		return result, nil
-	}
-	_, conn, err := s.sourceSnapshot(sourceID)
-	if err != nil {
-		return nil, err
-	}
-	session, err := s.acquirePersistentSFTP(ctx, sourceID, conn)
-	if err != nil {
-		return nil, err
-	}
-	defer s.releasePersistentSFTP(session)
-	createdAt, err := remoteCreationTimes(ctx, conn, session.ssh, remotePaths)
-	if err != nil {
-		s.dropPersistentSFTPIfLost(sourceID, session, err)
-		return nil, err
-	}
-	for index, remotePath := range remotePaths {
-		result[remotePath] = createdAt[index]
-	}
-	return result, nil
-}
-
-// GetRemoteFileEntry 解析收藏路径的当前类型，不读取整个父目录。
-func (s *FileService) GetRemoteFileEntry(ctx context.Context, sourceID, remotePath string) (entry RemoteFileEntry, err error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	defer func() {
-		// 收藏解析会走同一条 SSH 连接。取消后若再把连接错误交回 Wails，
-		// 已取消的 Promise 会变成未处理的 CancelledRejectionError。
-		if errors.Is(ctx.Err(), context.Canceled) {
-			entry, err = RemoteFileEntry{}, nil
-		}
-	}()
-	_, conn, err := s.sourceSnapshot(sourceID)
-	if err != nil {
-		return RemoteFileEntry{}, err
-	}
-	session, err := s.acquirePersistentSFTP(ctx, sourceID, conn)
-	if err != nil {
-		return RemoteFileEntry{}, err
-	}
-	defer s.releasePersistentSFTP(session)
-	remotePath = normalizedRemotePath(remotePath)
-	info, err := session.sftp.Lstat(remotePath)
-	if err != nil {
-		return RemoteFileEntry{}, userErrorCause("errors.sshFile.readRemoteItemFailed", err)
-	}
-	return remoteFileEntryFromInfo(remotePath, info, ""), nil
-}
-
-func remoteFileEntryFromInfo(remotePath string, entry os.FileInfo, createdAt string) RemoteFileEntry {
-	mode := entry.Mode()
-	size := int64(0)
-	if mode.IsRegular() {
-		size = entry.Size()
-	}
-	return RemoteFileEntry{
-		Name:       entry.Name(),
-		Path:       remotePath,
-		IsDir:      mode.IsDir(),
-		IsSymlink:  mode&os.ModeSymlink != 0,
-		Size:       size,
-		ModifiedAt: entry.ModTime().UTC().Format(time.RFC3339),
-		CreatedAt:  createdAt,
-	}
+func (s *FileService) GetRemoteFileEntry(ctx context.Context, sourceID, remotePath string) (RemoteFileEntry, error) {
+	entry, err := s.sshFileCore().GetRemoteFileEntry(ctx, sourceID, remotePath)
+	return entry, toSSHMainError(err)
 }
 
 func (s *FileService) TestSSHFileConnection(ctx context.Context, connection SSHConnection, defaultPath string) error {
-	if connection.Port == 0 {
-		connection.Port = 22
-	}
-	if connection.Mode != "local" && connection.Username == "" {
-		return userError("errors.sshFile.emptyUsername")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	sshClient, client, err := s.dialSFTPWithOptions(ctx, connection, remoteDownloadSFTPOptions()...)
-	if err != nil {
-		return err
-	}
-	defer closeSSHClient(sshClient)
-	defer client.Close()
-	remotePath, err := resolveRemoteDirectory(client, defaultPath)
-	if err != nil {
-		return err
-	}
-	_, err = client.Stat(remotePath)
-	if err != nil {
-		return userErrorCause("errors.sshFile.defaultPathInaccessible", err)
-	}
-	return nil
+	return toSSHMainError(s.sshFileCore().TestSSHFileConnection(ctx, toSSHConnection(connection), defaultPath))
 }
 
-// CreateRemoteDirectory 在远程文件源的指定路径创建文件夹。
 func (s *FileService) CreateRemoteDirectory(ctx context.Context, sourceID, remotePath string) error {
-	remotePath = normalizedRemotePath(remotePath)
-	if remotePath == "/" {
-		return userError("errors.sshFile.invalidFolderPath")
-	}
-	_, conn, err := s.sourceSnapshot(sourceID)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	sshClient, client, err := s.dialSFTP(ctx, conn)
-	if err != nil {
-		return err
-	}
-	defer closeSSHClient(sshClient)
-	defer client.Close()
-
-	info, err := client.Lstat(remotePath)
-	if err == nil {
-		if info.IsDir() {
-			return userError("errors.sshFile.folderExists")
-		}
-		return userError("errors.sshFile.targetNotFolder")
-	}
-	if !isRemoteNotFound(err) {
-		return err
-	}
-	if err := ensureRemoteDirectory(client, path.Dir(remotePath)); err != nil {
-		return err
-	}
-	if err := client.Mkdir(remotePath); err != nil {
-		return userErrorCause("errors.sshFile.createRemoteFolderFailed", err)
-	}
-	return nil
+	return toSSHMainError(s.sshFileCore().CreateRemoteDirectory(ctx, sourceID, remotePath))
 }
 
-func localTree(ctx context.Context, paths []string) (int64, int, error) {
-	var total int64
-	files := 0
-	for _, root := range paths {
-		if err := ctx.Err(); err != nil {
-			return 0, 0, err
-		}
-		if _, err := os.Lstat(root); err != nil {
-			return 0, 0, err
-		}
-		err := filepath.Walk(root, func(p string, item os.FileInfo, walkErr error) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if walkErr != nil {
-				return walkErr
-			}
-			if item.Mode()&os.ModeSymlink != 0 {
-				if item.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if item.Mode().IsRegular() {
-				total += item.Size()
-				files++
-			}
-			return nil
-		})
-		if err != nil {
-			return 0, 0, userErrorParamsCause("errors.sshFile.scanLocalPathFailed", map[string]any{"path": root}, err)
-		}
-	}
-	return total, files, nil
+func (s *FileService) StartFileUpload(sourceID string, localPaths []string, remotePath string) (FileTaskSnapshot, error) {
+	snap, err := s.sshFileCore().StartFileUpload(sourceID, localPaths, remotePath)
+	return snap, toSSHMainError(err)
 }
 
-func addProgressBytes(values ...int64) (int64, error) {
-	const maxInt64 = int64(^uint64(0) >> 1)
-	var total int64
-	for _, value := range values {
-		if value < 0 || total > maxInt64-value {
-			return 0, userError("errors.sshFile.archiveSizeOverflow")
-		}
-		total += value
-	}
-	return total, nil
+func (s *FileService) StartFileDownload(sourceID string, remotePaths []string) (FileTaskSnapshot, error) {
+	snap, err := s.sshFileCore().StartFileDownload(sourceID, remotePaths)
+	return snap, toSSHMainError(err)
 }
 
-func copyWithProgress(
-	ctx context.Context,
-	dst io.Writer,
-	src io.Reader,
-	onBytes func(int64),
-) error {
-	buf := make([]byte, 256*1024)
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, readErr := src.Read(buf)
-		if n > 0 {
-			written, writeErr := dst.Write(buf[:n])
-			if writeErr != nil {
-				return writeErr
-			}
-			if written != n {
-				return io.ErrShortWrite
-			}
-			if onBytes != nil {
-				onBytes(int64(written))
-			}
-		}
-		if errors.Is(readErr, io.EOF) {
-			return nil
-		}
-		if readErr != nil {
-			return readErr
-		}
-	}
+func (s *FileService) OperateRemoteFiles(sourceID, operation string, remotePaths []string, target, conflictPolicy string) (RemoteFileOperationResult, error) {
+	res, err := s.sshFileCore().OperateRemoteFiles(sourceID, operation, remotePaths, target, conflictPolicy)
+	return res, toSSHMainError(err)
+}
+
+func (s *FileService) SearchRemoteFiles(ctx context.Context, sourceID, currentPath, query, mode, scope string, showHidden bool, requestID string) ([]RemoteFileEntry, error) {
+	entries, err := s.sshFileCore().SearchRemoteFiles(ctx, sourceID, currentPath, query, mode, scope, showHidden, requestID)
+	return entries, toSSHMainError(err)
+}
+
+func (s *FileService) CreateRemoteTextFile(ctx context.Context, sourceID, remotePath string) error {
+	return toSSHMainError(s.sshFileCore().CreateRemoteTextFile(ctx, sourceID, remotePath))
+}
+
+func (s *FileService) ReadRemoteTextFile(ctx context.Context, sourceID, remotePath string, tailLines int) (RemoteTextFile, error) {
+	file, err := s.sshFileCore().ReadRemoteTextFile(ctx, sourceID, remotePath, tailLines)
+	return file, toSSHMainError(err)
+}
+
+func (s *FileService) SaveRemoteTextFile(ctx context.Context, sourceID, remotePath, content, revision string) (string, error) {
+	rev, err := s.sshFileCore().SaveRemoteTextFile(ctx, sourceID, remotePath, content, revision)
+	return rev, toSSHMainError(err)
+}
+
+func (s *FileService) ReadRemoteImageFile(ctx context.Context, sourceID, remotePath string) (RemoteImageFile, error) {
+	file, err := s.sshFileCore().ReadRemoteImageFile(ctx, sourceID, remotePath)
+	return file, toSSHMainError(err)
+}
+
+func (s *FileService) GetFileTasks() FileTaskSnapshot {
+	return s.sshFileCore().GetFileTasks()
+}
+
+func (s *FileService) ClearFileTasks() FileTaskSnapshot {
+	return s.sshFileCore().ClearFileTasks()
+}
+
+func (s *FileService) CancelFileTask(id string) error {
+	return toSSHMainError(s.sshFileCore().CancelFileTask(id))
+}
+
+func (s *FileService) RetryFileTask(id string) (FileTaskSnapshot, error) {
+	snap, err := s.sshFileCore().RetryFileTask(id)
+	return snap, toSSHMainError(err)
+}
+
+func (s *FileService) OpenFileTaskFolder(id string) error {
+	return toSSHMainError(s.sshFileCore().OpenFileTaskFolder(id))
+}
+
+func (s *FileService) StartRemoteFileOperation(sourceID, operation string, remotePaths []string, target, conflictPolicy string) (FileTaskSnapshot, error) {
+	snap, err := s.sshFileCore().StartRemoteFileOperation(sourceID, operation, remotePaths, target, conflictPolicy)
+	return snap, toSSHMainError(err)
+}
+
+func (s *FileService) ResolveRemoteFileTask(id, conflictPolicy string) (FileTaskSnapshot, error) {
+	snap, err := s.sshFileCore().ResolveRemoteFileTask(id, conflictPolicy)
+	return snap, toSSHMainError(err)
+}
+
+func (s *FileService) CalculateRemoteSize(sourceID, remotePath string) (FileTaskSnapshot, error) {
+	snap, err := s.sshFileCore().CalculateRemoteSize(sourceID, remotePath)
+	return snap, toSSHMainError(err)
 }

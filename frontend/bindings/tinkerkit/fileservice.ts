@@ -22,23 +22,14 @@ export function CancelFileTask(id: string): $CancellablePromise<void> {
     return $Call.ByID(1012806074, id);
 }
 
-/**
- * ClearFileTasks 移除所有已结束（非排队、扫描、运行或等待处理）的文件任务并返回最新快照。
- */
 export function ClearFileTasks(): $CancellablePromise<$models.FileTaskSnapshot> {
     return $Call.ByID(1961572628);
 }
 
-/**
- * CreateRemoteDirectory 在远程文件源的指定路径创建文件夹。
- */
 export function CreateRemoteDirectory(sourceID: string, remotePath: string): $CancellablePromise<void> {
     return $Call.ByID(2186448508, sourceID, remotePath);
 }
 
-/**
- * CreateRemoteTextFile 创建空白纯文本文件，不覆盖已有项目，也不隐式创建父目录。
- */
 export function CreateRemoteTextFile(sourceID: string, remotePath: string): $CancellablePromise<void> {
     return $Call.ByID(2974099572, sourceID, remotePath);
 }
@@ -51,41 +42,22 @@ export function GetFileTasks(): $CancellablePromise<$models.FileTaskSnapshot> {
     return $Call.ByID(2375432899);
 }
 
-/**
- * GetRemoteCreationTimes 在目录列表返回后补充可选的创建时间元数据。
- */
 export function GetRemoteCreationTimes(sourceID: string, remotePaths: string[] | null): $CancellablePromise<{ [_ in string]?: string } | null> {
     return $Call.ByID(3183858800, sourceID, remotePaths);
 }
 
-/**
- * GetRemoteFileEntry 解析收藏路径的当前类型，不读取整个父目录。
- */
 export function GetRemoteFileEntry(sourceID: string, remotePath: string): $CancellablePromise<$models.RemoteFileEntry> {
     return $Call.ByID(1504669771, sourceID, remotePath);
 }
 
-/**
- * ListRemoteFiles 列出远程目录。ctx 来自 Wails 绑定调用，前端取消时中断连接与读取；
- * requestID 只用于关联连接与读取阶段的加载事件。
- */
 export function ListRemoteFiles(sourceID: string, currentPath: string, showHidden: boolean, requestID: string): $CancellablePromise<$models.RemoteDirectoryListing> {
     return $Call.ByID(1852492260, sourceID, currentPath, showHidden, requestID);
 }
 
-/**
- * OpenFileTaskFolder 在系统文件管理器中打开下载任务的目标目录。
- */
 export function OpenFileTaskFolder(id: string): $CancellablePromise<void> {
     return $Call.ByID(592261196, id);
 }
 
-/**
- * OperateRemoteFiles 在远程文件源上执行文件管理操作。
- * copy、move 和 extract 的 target 是目录；rename 的 target 是完整的新路径；
- * compress 的 target 是压缩文件完整路径；delete 忽略 target。
- * copy 和 move 的冲突策略为 ask、overwrite 或 keep-both。
- */
 export function OperateRemoteFiles(sourceID: string, operation: string, remotePaths: string[] | null, target: string, conflictPolicy: string): $CancellablePromise<$models.RemoteFileOperationResult> {
     return $Call.ByID(1169164934, sourceID, operation, remotePaths, target, conflictPolicy);
 }
@@ -106,39 +78,22 @@ export function ReadImageFile(path: string): $CancellablePromise<string> {
     return $Call.ByID(3362603762, path);
 }
 
-/**
- * ReadRemoteImageFile 通过持久 SFTP 读取远程普通图片文件，返回 data URL 与元数据。
- * 单个文件上限 10 MiB；取消语义与 ReadRemoteTextFile 一致，不向已关闭的预览弹窗抛错。
- */
 export function ReadRemoteImageFile(sourceID: string, remotePath: string): $CancellablePromise<$models.RemoteImageFile> {
     return $Call.ByID(3781617428, sourceID, remotePath);
 }
 
-/**
- * ReadRemoteTextFile 读取远程文本。tailLines 为 0 时读取完整文件；大于 0 时只返回末尾相应行数。
- */
 export function ReadRemoteTextFile(sourceID: string, remotePath: string, tailLines: number): $CancellablePromise<$models.RemoteTextFile> {
     return $Call.ByID(1553006640, sourceID, remotePath, tailLines);
 }
 
-/**
- * ResolveRemoteFileTask 为等待冲突处理的后台复制或移动任务选择处理方式。
- */
 export function ResolveRemoteFileTask(id: string, conflictPolicy: string): $CancellablePromise<$models.FileTaskSnapshot> {
     return $Call.ByID(2750169412, id, conflictPolicy);
 }
 
-/**
- * RetryFileTask 在失败或已取消的文件任务上复用原始参数，创建一个新的后台任务。
- */
 export function RetryFileTask(id: string): $CancellablePromise<$models.FileTaskSnapshot> {
     return $Call.ByID(3018064468, id);
 }
 
-/**
- * SaveFileSources 只持久化文件工具元数据；SSH 凭据保存在 ConfigService.SSHProfiles，
- * 不会由此接口提交。
- */
 export function SaveFileSources(sources: $models.FileSource[] | null): $CancellablePromise<void> {
     return $Call.ByID(773020674, sources);
 }
@@ -155,13 +110,8 @@ export function SaveText(content: string, filename: string): $CancellablePromise
     return $Call.ByID(640262421, content, filename);
 }
 
-/**
- * SearchRemoteFiles 在远程文件源中使用远程 fd/find 或 rg/grep 搜索。
- * searchScope 为 current（仅当前目录）或 recursive（从当前目录开始递归）。
- * 搜索结果只在远端生成，当前设备不读取远程文件内容。
- */
-export function SearchRemoteFiles(sourceID: string, currentPath: string, query: string, searchMode: string, searchScope: string, showHidden: boolean, requestID: string): $CancellablePromise<$models.RemoteFileEntry[] | null> {
-    return $Call.ByID(669656548, sourceID, currentPath, query, searchMode, searchScope, showHidden, requestID);
+export function SearchRemoteFiles(sourceID: string, currentPath: string, query: string, mode: string, scope: string, showHidden: boolean, requestID: string): $CancellablePromise<$models.RemoteFileEntry[] | null> {
+    return $Call.ByID(669656548, sourceID, currentPath, query, mode, scope, showHidden, requestID);
 }
 
 export function StartFileDownload(sourceID: string, remotePaths: string[] | null): $CancellablePromise<$models.FileTaskSnapshot> {
@@ -172,9 +122,6 @@ export function StartFileUpload(sourceID: string, localPaths: string[] | null, r
     return $Call.ByID(1779014450, sourceID, localPaths, remotePath);
 }
 
-/**
- * StartRemoteFileOperation 将复制、移动、压缩或解压提交到后台任务。
- */
 export function StartRemoteFileOperation(sourceID: string, operation: string, remotePaths: string[] | null, target: string, conflictPolicy: string): $CancellablePromise<$models.FileTaskSnapshot> {
     return $Call.ByID(1137798802, sourceID, operation, remotePaths, target, conflictPolicy);
 }

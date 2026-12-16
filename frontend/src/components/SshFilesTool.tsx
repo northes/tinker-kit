@@ -30,7 +30,8 @@ import {
   StartFileDownload,
   StartRemoteFileOperation,
 } from '../../bindings/tinkerkit/fileservice';
-import type { FileTask, FileTaskSnapshot, RemoteFileEntry } from '../../bindings/tinkerkit/models';
+import type { FileTaskSnapshot, RemoteFileEntry } from '../../bindings/tinkerkit/models';
+import type { FileTask } from '../../bindings/tinkerkit/internal/sshfile/models';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useFileDrop } from './fileDrop';
 import {

@@ -35,10 +35,10 @@ import {
 } from '@phosphor-icons/react';
 import type {
   FileSource,
-  FileTask,
   RemoteFileEntry,
   SSHProfile,
 } from '../../../bindings/tinkerkit/models';
+import type { FileTask } from '../../../bindings/tinkerkit/internal/sshfile/models';
 import { backendErrorKey, formatBackendError, rawErrorMessage } from '../../lib/backend-error';
 import { basename } from './paths';
 import { type RenameForm } from './rename';

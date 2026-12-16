@@ -20,7 +20,9 @@ import {
   ListDashes,
   X,
 } from '@phosphor-icons/react';
-import type { Config, FileTask, ImageTask } from '../../bindings/tinkerkit/models';
+import type { Config } from '../../bindings/tinkerkit/models';
+import type { ImageTask } from '../../bindings/tinkerkit/internal/image/models';
+import type { FileTask } from '../../bindings/tinkerkit/internal/sshfile/models';
 import {
   CancelFileTask,
   ClearFileTasks,
