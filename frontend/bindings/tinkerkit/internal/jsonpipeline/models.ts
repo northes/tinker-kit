@@ -10,6 +10,86 @@ export interface CompletionOption {
     "type": string;
 }
 
+export interface JSONConvertError {
+    "code": string;
+    "params"?: { [_ in string]?: string } | null;
+}
+
+export interface JSONConvertRequest {
+    "source": string;
+    "format": string;
+}
+
+export interface JSONConvertResult {
+    "text": string;
+    "error"?: JSONConvertError | null;
+}
+
+/**
+ * JSONInspectionResult 是前端输入预览所需的轻量状态。大文本只在 Go 中解析，
+ * 前端仅在用户明确打开表格/Schema 预览时使用返回的标准 JSON 文本。
+ */
+export interface JSONInspectionResult {
+    "valid": boolean;
+    "isSchema": boolean;
+    "hasComment": boolean;
+    "text"?: string;
+}
+
+export interface JSONPathCompletionRequest {
+    "source": string;
+    "prefix": string;
+    "limit": number;
+}
+
+export interface JSONPathError {
+    "code": string;
+    "params"?: { [_ in string]?: string } | null;
+}
+
+export interface JSONPathResult {
+    "text": string;
+    "error"?: JSONPathError | null;
+}
+
+export interface JSONRepairResult {
+    "text": string;
+    "changed": boolean;
+    "lines": number;
+    "characters": number;
+    "bytes": number;
+    "error"?: string;
+}
+
+export interface JSONTransformRequest {
+    "source": string;
+
+    /**
+     * format, minify, autoFormat, validate
+     */
+    "operation": string;
+    "stripComments": boolean;
+}
+
+export interface JSONTransformResult {
+    "text": string;
+    "valid": boolean;
+    "changed": boolean;
+    "error"?: string;
+    "lines": number;
+    "characters": number;
+    "bytes": number;
+}
+
+export interface JSONValidationResult {
+    "valid": boolean;
+}
+
+export interface PipelineCompletionResponse {
+    "stale": boolean;
+    "items": CompletionOption[] | null;
+}
+
 /**
  * PipelineItem 是流水线步骤的导出模型，字段与前端 PipelineItem 一致。
  */
@@ -26,4 +106,72 @@ export interface PipelineItem {
     "matchMode": string;
     "filterValue": string;
     "template": string;
+}
+
+export interface PipelineResultPage {
+    "text": string;
+    "nextOffset": number;
+    "complete": boolean;
+    "expired": boolean;
+}
+
+export interface PipelineSessionInfo {
+    "sessionID": string;
+    "protocolVersion": number;
+    "docID": number;
+    "pipelineID": number;
+}
+
+export interface PipelineTablePage {
+    "rowsJSON": string;
+    "columns": string[] | null;
+    "total": number;
+    "nextOffset": number;
+    "complete": boolean;
+    "expired": boolean;
+    "invalid": boolean;
+}
+
+export interface QueryPipelineCompletionRequest {
+    "sessionID": string;
+    "docID": number;
+    "pipelineID": number;
+    "itemID": string;
+    "field": string;
+    "prefix": string;
+    "limit": number;
+}
+
+export interface ReadPipelineResultPageRequest {
+    "resultID": string;
+    "offset": number;
+    "limit": number;
+}
+
+export interface ReadPipelineTableRequest {
+    "resultID": string;
+    "offset": number;
+    "limit": number;
+}
+
+export interface UpdatePipelineStateRequest {
+    "sessionID": string;
+    "mutationID": number;
+    "baseDocID": number;
+    "basePipelineID": number;
+    "source": string | null;
+    "pipeline": PipelineItem[] | null;
+}
+
+export interface UpdatePipelineStateResult {
+    "sessionID": string;
+    "mutationID": number;
+    "accepted": boolean;
+    "conflict": boolean;
+    "missingSession": boolean;
+    "docID": number;
+    "pipelineID": number;
+    "sourceChanged": boolean;
+    "pipelineChanged": boolean;
+    "error"?: string;
 }

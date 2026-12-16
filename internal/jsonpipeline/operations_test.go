@@ -1,4 +1,4 @@
-package main
+package jsonpipeline
 
 import (
 	"encoding/json"
@@ -7,7 +7,7 @@ import (
 )
 
 func TestRepairJSON(t *testing.T) {
-	service := NewJSONPipelineService()
+	service := NewService()
 	tests := []struct {
 		name   string
 		source string
@@ -49,7 +49,7 @@ func jsonValuesEqual(left, right any) bool {
 }
 
 func TestEvaluateJSONPath(t *testing.T) {
-	service := NewJSONPipelineService()
+	service := NewService()
 	wildcard := service.EvaluateJSONPath(`[{"result":{"id":1}},{"result":{"id":2}}]`, `$[*].result`)
 	if wildcard.Error != nil || wildcard.Text != "[\n  {\n    \"id\": 1\n  },\n  {\n    \"id\": 2\n  }\n]" {
 		t.Fatalf("unexpected wildcard result: %#v", wildcard)
@@ -61,7 +61,7 @@ func TestEvaluateJSONPath(t *testing.T) {
 }
 
 func TestQueryJSONPathCompletionAfterWildcard(t *testing.T) {
-	service := NewJSONPipelineService()
+	service := NewService()
 	rootResponse := service.QueryJSONPathCompletion(JSONPathCompletionRequest{
 		Source: `[{"result":{"device_id":"a"}},{"result":{"dev_eui":"c"}}]`,
 		Prefix: `$[*].`,
@@ -97,7 +97,7 @@ func TestQueryJSONPathCompletionAfterWildcard(t *testing.T) {
 }
 
 func TestLargeAdjacentJSONRepairAndSchemaEvaluation(t *testing.T) {
-	service := NewJSONPipelineService()
+	service := NewService()
 	source := strings.Repeat(`{"result":{"id":1}}`, 701)
 	repaired := service.RepairJSON(source)
 	if repaired.Error != "" || !repaired.Changed {
@@ -117,7 +117,7 @@ func TestLargeAdjacentJSONRepairAndSchemaEvaluation(t *testing.T) {
 }
 
 func TestJSONInspectionAndTransforms(t *testing.T) {
-	service := NewJSONPipelineService()
+	service := NewService()
 	inspection := service.InspectJSON(`{
   // name
   "type": "object",
@@ -166,7 +166,7 @@ func TestJSONInspectionAndTransforms(t *testing.T) {
 }
 
 func TestConvertJSON(t *testing.T) {
-	service := NewJSONPipelineService()
+	service := NewService()
 	source := `{"name":"Ethan","items":[1,true,null]}`
 	tests := []struct {
 		format string

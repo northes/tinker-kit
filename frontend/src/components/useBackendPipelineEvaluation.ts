@@ -5,7 +5,7 @@ import {
   OpenPipelineSession,
   UpdatePipelineState,
 } from '../../bindings/tinkerkit/jsonpipelineservice';
-import type { PipelineItem } from '../../bindings/tinkerkit/models';
+import type { PipelineItem } from '../../bindings/tinkerkit/internal/jsonpipeline/models';
 
 // PipelineError / PipelineResultPayload 只作为事件负载，Wails 不会为纯事件结构生成
 // 模型，因此在前端按后端字段定义。

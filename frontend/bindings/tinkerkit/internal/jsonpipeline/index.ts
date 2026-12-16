@@ -3,5 +3,25 @@
 
 export type {
     CompletionOption,
-    PipelineItem
+    JSONConvertError,
+    JSONConvertRequest,
+    JSONConvertResult,
+    JSONInspectionResult,
+    JSONPathCompletionRequest,
+    JSONPathError,
+    JSONPathResult,
+    JSONRepairResult,
+    JSONTransformRequest,
+    JSONTransformResult,
+    JSONValidationResult,
+    PipelineCompletionResponse,
+    PipelineItem,
+    PipelineResultPage,
+    PipelineSessionInfo,
+    PipelineTablePage,
+    QueryPipelineCompletionRequest,
+    ReadPipelineResultPageRequest,
+    ReadPipelineTableRequest,
+    UpdatePipelineStateRequest,
+    UpdatePipelineStateResult
 } from "./models.js";

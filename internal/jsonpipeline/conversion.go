@@ -1,4 +1,4 @@
-package main
+package jsonpipeline
 
 import (
 	"fmt"
@@ -54,7 +54,7 @@ type JSONConvertResult struct {
 
 // InspectJSON 在 Go 中完成输入有效性和 Schema 形状判断，避免 React render/useMemo
 // 对同一份大文本重复 JSON.parse。
-func (s *JSONPipelineService) InspectJSON(source string) JSONInspectionResult {
+func (s *Service) InspectJSON(source string) JSONInspectionResult {
 	if strings.TrimSpace(source) == "" {
 		return JSONInspectionResult{}
 	}
@@ -71,7 +71,7 @@ func (s *JSONPipelineService) InspectJSON(source string) JSONInspectionResult {
 }
 
 // ValidateJSON 保留“验证”动作的严格 JSON 语义，不接受注释和尾逗号。
-func (s *JSONPipelineService) ValidateJSON(source string) JSONValidationResult {
+func (s *Service) ValidateJSON(source string) JSONValidationResult {
 	if strings.TrimSpace(source) == "" {
 		return JSONValidationResult{}
 	}
@@ -80,7 +80,7 @@ func (s *JSONPipelineService) ValidateJSON(source string) JSONValidationResult {
 }
 
 // TransformJSON 将格式化、压缩和粘贴/填充自动格式化统一放到 Go 后端。
-func (s *JSONPipelineService) TransformJSON(req JSONTransformRequest) JSONTransformResult {
+func (s *Service) TransformJSON(req JSONTransformRequest) JSONTransformResult {
 	source := req.Source
 	if strings.TrimSpace(source) == "" {
 		return JSONTransformResult{Error: "invalid"}
@@ -470,7 +470,7 @@ func conversionError(code string, params map[string]string) JSONConvertResult {
 }
 
 // ConvertJSON 在 Go 后端完成 JSON 到 YAML/XML/TOML/CSV 的转换。
-func (s *JSONPipelineService) ConvertJSON(req JSONConvertRequest) JSONConvertResult {
+func (s *Service) ConvertJSON(req JSONConvertRequest) JSONConvertResult {
 	if req.Format != "yaml" && req.Format != "xml" && req.Format != "toml" && req.Format != "csv" {
 		return conversionError("unsupportedFormat", nil)
 	}

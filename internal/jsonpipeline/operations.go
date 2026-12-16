@@ -1,7 +1,8 @@
-package main
+package jsonpipeline
 
 import (
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -199,7 +200,7 @@ func jsonRepairResult(text string, changed bool) JSONRepairResult {
 }
 
 // RepairJSON 在 Go 后端完成修复与格式化，避免大文本占用 WebView 主线程。
-func (s *JSONPipelineService) RepairJSON(source string) JSONRepairResult {
+func (s *Service) RepairJSON(source string) JSONRepairResult {
 	if strings.TrimSpace(source) == "" {
 		return JSONRepairResult{Error: "empty"}
 	}
@@ -250,7 +251,7 @@ func (p *jsonSourceParser) skip() error {
 			} else if p.source[p.pos+1] == '*' {
 				end := strings.Index(p.source[p.pos+2:], "*/")
 				if end < 0 {
-					return &pathParseError{code: "unclosedComment"}
+					return &PathParseError{Code: "unclosedComment"}
 				}
 				p.pos += end + 4
 			} else {
@@ -277,7 +278,7 @@ func (p *jsonSourceParser) stringEnd() (int, error) {
 		}
 	}
 	p.pos = start
-	return 0, &pathParseError{code: "unclosedString"}
+	return 0, &PathParseError{Code: "unclosedString"}
 }
 
 func (p *jsonSourceParser) value() (*jsonSourceNode, error) {
@@ -286,7 +287,7 @@ func (p *jsonSourceParser) value() (*jsonSourceNode, error) {
 	}
 	node := &jsonSourceNode{start: p.pos}
 	if p.pos >= len(p.source) {
-		return nil, &pathParseError{code: "unclosedNode"}
+		return nil, &PathParseError{Code: "unclosedNode"}
 	}
 	if p.source[p.pos] == '{' {
 		node.object = map[string]*jsonSourceNode{}
@@ -301,7 +302,7 @@ func (p *jsonSourceParser) value() (*jsonSourceNode, error) {
 				return node, nil
 			}
 			if p.pos >= len(p.source) || p.source[p.pos] != '"' {
-				return nil, &pathParseError{code: "invalidObjectKey"}
+				return nil, &PathParseError{Code: "invalidObjectKey"}
 			}
 			keyStart := p.pos
 			keyEnd, err := p.stringEnd()
@@ -310,13 +311,13 @@ func (p *jsonSourceParser) value() (*jsonSourceNode, error) {
 			}
 			var key string
 			if json.Unmarshal([]byte(p.source[keyStart:keyEnd]), &key) != nil {
-				return nil, &pathParseError{code: "invalidObjectKey"}
+				return nil, &PathParseError{Code: "invalidObjectKey"}
 			}
 			if err := p.skip(); err != nil {
 				return nil, err
 			}
 			if p.pos >= len(p.source) || p.source[p.pos] != ':' {
-				return nil, &pathParseError{code: "missingColon"}
+				return nil, &PathParseError{Code: "missingColon"}
 			}
 			p.pos++
 			child, err := p.value()
@@ -377,15 +378,16 @@ func jsonPathFailure(code string, params map[string]string) JSONPathResult {
 }
 
 // EvaluateJSONPath 在 Go 后端解析路径；无通配符时保留原始源码片段。
-func (s *JSONPipelineService) EvaluateJSONPath(source, path string) JSONPathResult {
+func (s *Service) EvaluateJSONPath(source, path string) JSONPathResult {
 	root, err := ParseJSONLoose(source)
 	if err != nil {
 		return jsonPathFailure("pathNotFound", nil)
 	}
-	tokens, err := parsePipelinePath(path)
+	tokens, err := ParsePath(path)
 	if err != nil {
-		if pathErr, ok := err.(*pathParseError); ok {
-			switch pathErr.code {
+		var pathErr *PathParseError
+		if errors.As(err, &pathErr) {
+			switch pathErr.Code {
 			case "missingBracket":
 				return jsonPathFailure("pathMissingBracket", nil)
 			case "invalidSegment":
@@ -399,12 +401,12 @@ func (s *JSONPipelineService) EvaluateJSONPath(source, path string) JSONPathResu
 	current := root
 	hasWildcard := false
 	for _, token := range tokens {
-		if token.Type == pathTokenAll {
+		if token.Type == PathTokenAll {
 			hasWildcard = true
 			break
 		}
 		switch token.Type {
-		case pathTokenIndex:
+		case PathTokenIndex:
 			if !current.IsArray() {
 				return jsonPathFailure("notArray", nil)
 			}
@@ -413,7 +415,7 @@ func (s *JSONPipelineService) EvaluateJSONPath(source, path string) JSONPathResu
 				return jsonPathFailure("indexOutOfRange", nil)
 			}
 			current = current.Arr[index]
-		case pathTokenKey:
+		case PathTokenKey:
 			if !current.IsObject() {
 				return jsonPathFailure("noKeyAt", map[string]string{"key": token.Value})
 			}
@@ -425,11 +427,11 @@ func (s *JSONPipelineService) EvaluateJSONPath(source, path string) JSONPathResu
 		}
 	}
 	if hasWildcard {
-		matched, readErr := readTokens(root, tokens, 0)
+		matched, readErr := ReadTokens(defaultPipelineCodec, wrapJSONValue(root), tokens, 0)
 		if readErr != nil {
 			return jsonPathFailure("pathNotFound", nil)
 		}
-		return JSONPathResult{Text: StringifyJSON(matched, "  ")}
+		return JSONPathResult{Text: StringifyJSON(unwrapJSONValue(matched), "  ")}
 	}
 	parser := &jsonSourceParser{source: source}
 	node, err := parser.value()
@@ -437,7 +439,7 @@ func (s *JSONPipelineService) EvaluateJSONPath(source, path string) JSONPathResu
 		return jsonPathFailure("pathNotFound", nil)
 	}
 	for _, token := range tokens {
-		if token.Type == pathTokenIndex {
+		if token.Type == PathTokenIndex {
 			index, _ := strconv.Atoi(token.Value)
 			if node.array == nil {
 				return jsonPathFailure("notArray", nil)
@@ -461,15 +463,15 @@ func (s *JSONPipelineService) EvaluateJSONPath(source, path string) JSONPathResu
 }
 
 // QueryJSONPathCompletion 在 Go 后端解析 Schema 路径并生成候选，避免前端为补全再次解析完整文档。
-func (s *JSONPipelineService) QueryJSONPathCompletion(req JSONPathCompletionRequest) PipelineCompletionResponse {
+func (s *Service) QueryJSONPathCompletion(req JSONPathCompletionRequest) PipelineCompletionResponse {
 	response := PipelineCompletionResponse{Items: []CompletionOption{}}
 	root, err := ParseJSONLoose(req.Source)
 	if err != nil {
 		return response
 	}
-	split := splitCompletionPath(req.Prefix)
-	node := resolveCompletionNode(root, split)
-	options := completionOptionsForNode(node, split)
+	split := SplitCompletionPath(req.Prefix)
+	node := ResolveCompletionNode(defaultPipelineCodec, wrapJSONValue(root), split)
+	options := CompletionOptionsForNode(node, split)
 	limit := req.Limit
 	if limit <= 0 || limit > jsonPipelineCompletionLimit {
 		limit = jsonPipelineCompletionLimit

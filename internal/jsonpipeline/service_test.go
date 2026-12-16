@@ -1,4 +1,4 @@
-package main
+package jsonpipeline
 
 import (
 	"strconv"
@@ -66,10 +66,10 @@ func TestUnicodeEscapeDecoding(t *testing.T) {
 }
 
 func TestUpdatePipelineStateVersioning(t *testing.T) {
-	service := NewJSONPipelineService()
-	t.Cleanup(service.shutdown)
+	service := NewService()
+	t.Cleanup(service.Shutdown)
 	events := make(chan PipelineResultPayload, 8)
-	service.setEventEmitter(func(_ string, data any) {
+	service.SetEventEmitter(func(_ string, data any) {
 		if payload, ok := data.(PipelineResultPayload); ok {
 			events <- payload
 		}
@@ -112,10 +112,10 @@ func TestUpdatePipelineStateVersioning(t *testing.T) {
 }
 
 func TestQueryPipelineCompletion(t *testing.T) {
-	service := NewJSONPipelineService()
-	t.Cleanup(service.shutdown)
+	service := NewService()
+	t.Cleanup(service.Shutdown)
 	events := make(chan PipelineResultPayload, 8)
-	service.setEventEmitter(func(_ string, data any) {
+	service.SetEventEmitter(func(_ string, data any) {
 		if payload, ok := data.(PipelineResultPayload); ok {
 			events <- payload
 		}
@@ -161,10 +161,10 @@ func waitForResult(t *testing.T, events <-chan PipelineResultPayload) PipelineRe
 }
 
 func TestEmptySourceFirstUpdateEmitsResult(t *testing.T) {
-	service := NewJSONPipelineService()
-	t.Cleanup(service.shutdown)
+	service := NewService()
+	t.Cleanup(service.Shutdown)
 	events := make(chan PipelineResultPayload, 4)
-	service.setEventEmitter(func(_ string, data any) {
+	service.SetEventEmitter(func(_ string, data any) {
 		if payload, ok := data.(PipelineResultPayload); ok {
 			events <- payload
 		}
@@ -184,10 +184,10 @@ func TestEmptySourceFirstUpdateEmitsResult(t *testing.T) {
 }
 
 func TestQueryPipelineCompletionOnErroredFilterStage(t *testing.T) {
-	service := NewJSONPipelineService()
-	t.Cleanup(service.shutdown)
+	service := NewService()
+	t.Cleanup(service.Shutdown)
 	events := make(chan PipelineResultPayload, 4)
-	service.setEventEmitter(func(_ string, data any) {
+	service.SetEventEmitter(func(_ string, data any) {
 		if payload, ok := data.(PipelineResultPayload); ok {
 			events <- payload
 		}
@@ -241,10 +241,10 @@ func TestQueryPipelineCompletionForArrayTrim(t *testing.T) {
 		{mode: "value", prefix: "", want: []string{`1`, `"x"`, `"y"`, `2`}},
 	}
 	for _, testCase := range cases {
-		service := NewJSONPipelineService()
-		t.Cleanup(service.shutdown)
+		service := NewService()
+		t.Cleanup(service.Shutdown)
 		events := make(chan PipelineResultPayload, 8)
-		service.setEventEmitter(func(_ string, data any) {
+		service.SetEventEmitter(func(_ string, data any) {
 			if payload, ok := data.(PipelineResultPayload); ok {
 				events <- payload
 			}
@@ -303,10 +303,10 @@ func TestQueryPipelineCompletionOffersWildcard(t *testing.T) {
 
 func completionLabelsFor(t *testing.T, source, prefix string) []CompletionOption {
 	t.Helper()
-	service := NewJSONPipelineService()
-	t.Cleanup(service.shutdown)
+	service := NewService()
+	t.Cleanup(service.Shutdown)
 	events := make(chan PipelineResultPayload, 8)
-	service.setEventEmitter(func(_ string, data any) {
+	service.SetEventEmitter(func(_ string, data any) {
 		if payload, ok := data.(PipelineResultPayload); ok {
 			events <- payload
 		}

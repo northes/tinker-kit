@@ -1,4 +1,4 @@
-package main
+package jsonpipeline
 
 import (
 	"errors"
@@ -123,7 +123,7 @@ func (v *JSONValue) Clone() *JSONValue {
 
 // JSON 序列化 -----------------------------------------------------------------
 
-func encodeJSONString(builder jsonWriteSink, value string) {
+func encodeJSONString(builder WriteSink, value string) {
 	builder.WriteByte('"')
 	for _, r := range value {
 		switch r {
@@ -222,7 +222,7 @@ func shortestDigits(value float64) (string, int, error) {
 	return digits, exponent, nil
 }
 
-func writeJSONValue(builder jsonWriteSink, value *JSONValue, indent string, depth int) {
+func writeJSONValue(builder WriteSink, value *JSONValue, indent string, depth int) {
 	if value == nil {
 		builder.WriteString("null")
 		return
@@ -616,3 +616,132 @@ func (p *looseJSONParser) parseNumber() (*JSONValue, error) {
 	}
 	return newJSONNumber(value), nil
 }
+
+// jsonValueNode 与 jsonValueCodec 将 *JSONValue 适配为 Value/Codec。
+type jsonValueNode struct {
+	v *JSONValue
+}
+
+func wrapJSONValue(v *JSONValue) Value {
+	if v == nil {
+		return nil
+	}
+	return &jsonValueNode{v: v}
+}
+
+func unwrapJSONValue(v Value) *JSONValue {
+	if v == nil {
+		return nil
+	}
+	if node, ok := v.(*jsonValueNode); ok {
+		return node.v
+	}
+	return nil
+}
+
+func (n *jsonValueNode) Kind() Kind {
+	if n == nil || n.v == nil {
+		return KindNull
+	}
+	switch n.v.Kind {
+	case JSONBool:
+		return KindBool
+	case JSONNumber:
+		return KindNumber
+	case JSONString:
+		return KindString
+	case JSONArray:
+		return KindArray
+	case JSONObject:
+		return KindObject
+	default:
+		return KindNull
+	}
+}
+
+func (n *jsonValueNode) Bool() bool   { return n.v.Bool }
+func (n *jsonValueNode) Num() float64 { return n.v.Num }
+func (n *jsonValueNode) Str() string  { return n.v.Str }
+func (n *jsonValueNode) IsObject() bool {
+	return n != nil && n.v.IsObject()
+}
+func (n *jsonValueNode) IsArray() bool {
+	return n != nil && n.v.IsArray()
+}
+func (n *jsonValueNode) IsScalar() bool {
+	return n != nil && n.v.IsScalar()
+}
+
+func (n *jsonValueNode) Arr() []Value {
+	arr := make([]Value, len(n.v.Arr))
+	for i, item := range n.v.Arr {
+		arr[i] = wrapJSONValue(item)
+	}
+	return arr
+}
+
+func (n *jsonValueNode) Obj() []Member {
+	obj := make([]Member, len(n.v.Obj))
+	for i, member := range n.v.Obj {
+		obj[i] = Member{
+			Key:   member.Key,
+			Value: wrapJSONValue(member.Value),
+		}
+	}
+	return obj
+}
+
+func (n *jsonValueNode) Member(key string) (Value, bool) {
+	child, ok := n.v.member(key)
+	if !ok {
+		return nil, false
+	}
+	return wrapJSONValue(child), true
+}
+
+func (n *jsonValueNode) SetMember(key string, value Value) Value {
+	return wrapJSONValue(n.v.setMember(key, unwrapJSONValue(value)))
+}
+
+type jsonValueCodec struct{}
+
+func (jsonValueCodec) ParseLoose(source string) (Value, error) {
+	v, err := ParseJSONLoose(source)
+	if err != nil {
+		return nil, err
+	}
+	return wrapJSONValue(v), nil
+}
+
+func (jsonValueCodec) Stringify(value Value, indent string) string {
+	return StringifyJSON(unwrapJSONValue(value), indent)
+}
+
+func (jsonValueCodec) WriteJSON(sink WriteSink, value Value, indent string, depth int) {
+	writeJSONValue(sink, unwrapJSONValue(value), indent, depth)
+}
+
+func (jsonValueCodec) NewArray(items []Value) Value {
+	raw := make([]*JSONValue, len(items))
+	for i, item := range items {
+		raw[i] = unwrapJSONValue(item)
+	}
+	return wrapJSONValue(newJSONArray(raw))
+}
+
+func (jsonValueCodec) NewObject(members []Member) Value {
+	raw := make([]JSONMember, len(members))
+	for i, member := range members {
+		raw[i] = JSONMember{
+			Key:   member.Key,
+			Value: unwrapJSONValue(member.Value),
+		}
+	}
+	return wrapJSONValue(newJSONObject(raw))
+}
+
+func (jsonValueCodec) NewString(value string) Value {
+	return wrapJSONValue(newJSONString(value))
+}
+
+var defaultPipelineCodec = jsonValueCodec{}

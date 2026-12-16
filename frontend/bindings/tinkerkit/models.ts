@@ -41,8 +41,6 @@ export type AudioSourceFile = audioconvert$0.SourceFile;
  */
 export type AudioToolAvailability = audioconvert$0.ToolAvailability;
 
-export type CompletionOption = jsonpipeline$0.CompletionOption;
-
 export interface Config {
     "trayMatchEnabled": boolean;
     "trayMatchTools": string[] | null;
@@ -181,80 +179,23 @@ export interface ImageSource {
 
 export type ImageTaskSnapshot = image$0.ImageTaskSnapshot;
 
-export interface JSONConvertError {
-    "code": string;
-    "params"?: { [_ in string]?: string } | null;
-}
+export type JSONConvertRequest = jsonpipeline$0.JSONConvertRequest;
 
-export interface JSONConvertRequest {
-    "source": string;
-    "format": string;
-}
+export type JSONConvertResult = jsonpipeline$0.JSONConvertResult;
 
-export interface JSONConvertResult {
-    "text": string;
-    "error"?: JSONConvertError | null;
-}
+export type JSONInspectionResult = jsonpipeline$0.JSONInspectionResult;
 
-/**
- * JSONInspectionResult 是前端输入预览所需的轻量状态。大文本只在 Go 中解析，
- * 前端仅在用户明确打开表格/Schema 预览时使用返回的标准 JSON 文本。
- */
-export interface JSONInspectionResult {
-    "valid": boolean;
-    "isSchema": boolean;
-    "hasComment": boolean;
-    "text"?: string;
-}
+export type JSONPathCompletionRequest = jsonpipeline$0.JSONPathCompletionRequest;
 
-export interface JSONPathCompletionRequest {
-    "source": string;
-    "prefix": string;
-    "limit": number;
-}
+export type JSONPathResult = jsonpipeline$0.JSONPathResult;
 
-export interface JSONPathError {
-    "code": string;
-    "params"?: { [_ in string]?: string } | null;
-}
+export type JSONRepairResult = jsonpipeline$0.JSONRepairResult;
 
-export interface JSONPathResult {
-    "text": string;
-    "error"?: JSONPathError | null;
-}
+export type JSONTransformRequest = jsonpipeline$0.JSONTransformRequest;
 
-export interface JSONRepairResult {
-    "text": string;
-    "changed": boolean;
-    "lines": number;
-    "characters": number;
-    "bytes": number;
-    "error"?: string;
-}
+export type JSONTransformResult = jsonpipeline$0.JSONTransformResult;
 
-export interface JSONTransformRequest {
-    "source": string;
-
-    /**
-     * format, minify, autoFormat, validate
-     */
-    "operation": string;
-    "stripComments": boolean;
-}
-
-export interface JSONTransformResult {
-    "text": string;
-    "valid": boolean;
-    "changed": boolean;
-    "error"?: string;
-    "lines": number;
-    "characters": number;
-    "bytes": number;
-}
-
-export interface JSONValidationResult {
-    "valid": boolean;
-}
+export type JSONValidationResult = jsonpipeline$0.JSONValidationResult;
 
 /**
  * LocalFile 描述按路径读取到的本地文件内容。
@@ -306,39 +247,13 @@ export interface NetworkTestSource {
 
 export type PM2ProcessDetail = servicemanager$0.PM2ProcessDetail;
 
-export interface PipelineCompletionResponse {
-    "stale": boolean;
-    "items": CompletionOption[] | null;
-}
+export type PipelineCompletionResponse = jsonpipeline$0.PipelineCompletionResponse;
 
-/**
- * 以下类型别名保持 Wails 导出签名与 frontend/bindings 完全一致。
- */
-export type PipelineItem = jsonpipeline$0.PipelineItem;
+export type PipelineResultPage = jsonpipeline$0.PipelineResultPage;
 
-export interface PipelineResultPage {
-    "text": string;
-    "nextOffset": number;
-    "complete": boolean;
-    "expired": boolean;
-}
+export type PipelineSessionInfo = jsonpipeline$0.PipelineSessionInfo;
 
-export interface PipelineSessionInfo {
-    "sessionID": string;
-    "protocolVersion": number;
-    "docID": number;
-    "pipelineID": number;
-}
-
-export interface PipelineTablePage {
-    "rowsJSON": string;
-    "columns": string[] | null;
-    "total": number;
-    "nextOffset": number;
-    "complete": boolean;
-    "expired": boolean;
-    "invalid": boolean;
-}
+export type PipelineTablePage = jsonpipeline$0.PipelineTablePage;
 
 /**
  * PortColumnWidths 保存端口工具两张表格的列宽（px，按列定义顺序）。
@@ -364,27 +279,11 @@ export type PortSource = port$0.Source;
 
 export type QueryLogBufferRequest = servicemanager$0.QueryLogBufferRequest;
 
-export interface QueryPipelineCompletionRequest {
-    "sessionID": string;
-    "docID": number;
-    "pipelineID": number;
-    "itemID": string;
-    "field": string;
-    "prefix": string;
-    "limit": number;
-}
+export type QueryPipelineCompletionRequest = jsonpipeline$0.QueryPipelineCompletionRequest;
 
-export interface ReadPipelineResultPageRequest {
-    "resultID": string;
-    "offset": number;
-    "limit": number;
-}
+export type ReadPipelineResultPageRequest = jsonpipeline$0.ReadPipelineResultPageRequest;
 
-export interface ReadPipelineTableRequest {
-    "resultID": string;
-    "offset": number;
-    "limit": number;
-}
+export type ReadPipelineTableRequest = jsonpipeline$0.ReadPipelineTableRequest;
 
 export type RemoteDirectoryListing = sshfile$0.RemoteDirectoryListing;
 
@@ -486,24 +385,6 @@ export interface TextGeneratorSource {
     "mode": string;
 }
 
-export interface UpdatePipelineStateRequest {
-    "sessionID": string;
-    "mutationID": number;
-    "baseDocID": number;
-    "basePipelineID": number;
-    "source": string | null;
-    "pipeline": PipelineItem[] | null;
-}
+export type UpdatePipelineStateRequest = jsonpipeline$0.UpdatePipelineStateRequest;
 
-export interface UpdatePipelineStateResult {
-    "sessionID": string;
-    "mutationID": number;
-    "accepted": boolean;
-    "conflict": boolean;
-    "missingSession": boolean;
-    "docID": number;
-    "pipelineID": number;
-    "sourceChanged": boolean;
-    "pipelineChanged": boolean;
-    "error"?: string;
-}
+export type UpdatePipelineStateResult = jsonpipeline$0.UpdatePipelineStateResult;
