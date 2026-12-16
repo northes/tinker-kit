@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next';
 import type {
   ServiceActionRequest,
   ServiceInventory,
-  ServiceResourceRef,
 } from '../../../bindings/tinkerkit/models';
+import type { ServiceResourceRef } from '../../../bindings/tinkerkit/internal/servicemanager/models';
 import {
   GetServiceInventory,
   PerformServiceAction,

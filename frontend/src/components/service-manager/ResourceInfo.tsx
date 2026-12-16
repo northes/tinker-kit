@@ -2,12 +2,14 @@ import { ArrowsClockwise, CodeSimple, XCircle } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
-  DockerContainer,
   DockerContainerSize,
   LogMonitor,
-  ServiceResourceRef,
   ServiceTarget,
 } from '../../../bindings/tinkerkit/models';
+import type {
+  DockerContainer,
+  ServiceResourceRef,
+} from '../../../bindings/tinkerkit/internal/servicemanager/models';
 import {
   GetDockerContainerDetail,
   GetDockerContainerSize,

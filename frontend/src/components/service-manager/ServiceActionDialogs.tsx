@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
-import type { DockerContainer, ServiceResourceRef } from '../../../bindings/tinkerkit/models';
+import type { DockerContainer, ServiceResourceRef } from '../../../bindings/tinkerkit/internal/servicemanager/models';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';

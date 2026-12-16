@@ -13,6 +13,9 @@ import * as networktest$0 from "./internal/networktest/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as port$0 from "./internal/port/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as servicemanager$0 from "./internal/servicemanager/models.js";
 
 export type AudioExportRequest = audioconvert$0.ExportRequest;
 
@@ -116,49 +119,9 @@ export interface ConnectionTestStep {
     "skipped": boolean;
 }
 
-export interface DockerComposeGroup {
-    "id": string;
-    "name": string;
-    "containers": DockerContainer[] | null;
-}
+export type DockerContainerDetail = servicemanager$0.DockerContainerDetail;
 
-export interface DockerContainer {
-    "id": string;
-    "name": string;
-    "image": string;
-    "status": string;
-    "running": boolean;
-    "createdAt": string;
-    "ports": string[] | null;
-    "labels": { [_ in string]?: string } | null;
-    "composeProject"?: string;
-    "composeService"?: string;
-}
-
-export interface DockerContainerDetail {
-    "container": DockerContainer;
-    "command": string[] | null;
-    "entrypoint": string[] | null;
-    "mounts": string[] | null;
-    "networks": string[] | null;
-    "restartPolicy": string;
-}
-
-export interface DockerContainerMountSize {
-    "type": string;
-    "name"?: string;
-    "source": string;
-    "destination": string;
-    "size": number;
-    "available": boolean;
-}
-
-export interface DockerContainerSize {
-    "total": number;
-    "container": number;
-    "mounts": DockerContainerMountSize[] | null;
-    "complete": boolean;
-}
+export type DockerContainerSize = servicemanager$0.DockerContainerSize;
 
 export interface DockerDeleteFailure {
     "imageID": string;
@@ -490,14 +453,7 @@ export interface LocalFile {
     "dataURL": string;
 }
 
-export interface LogMonitor {
-    "id": string;
-    "targetID": string;
-    "resource": ServiceResourceRef;
-    "state": string;
-    "error"?: string;
-    "truncated": boolean;
-}
+export type LogMonitor = servicemanager$0.LogMonitor;
 
 export type NetworkInterface = networktest$0.NetworkInterface;
 
@@ -535,23 +491,7 @@ export interface NetworkTestSource {
     "sshProfileID": string;
 }
 
-export interface PM2Process {
-    "id": string;
-    "name": string;
-    "status": string;
-    "pid": number;
-    "restarts": number;
-    "uptime": number;
-    "cpu": number;
-    "memory": number;
-    "script": string;
-    "cwd": string;
-    "interpreter": string;
-}
-
-export interface PM2ProcessDetail {
-    "process": PM2Process;
-}
+export type PM2ProcessDetail = servicemanager$0.PM2ProcessDetail;
 
 export interface PipelineCompletionResponse {
     "stale": boolean;
@@ -609,11 +549,7 @@ export type PortForwardRequest = port$0.ForwardRequest;
 
 export type PortSource = port$0.Source;
 
-export interface QueryLogBufferRequest {
-    "monitorIDs": string[] | null;
-    "filter": ServiceLogFilter;
-    "limit"?: number;
-}
+export type QueryLogBufferRequest = servicemanager$0.QueryLogBufferRequest;
 
 export interface QueryPipelineCompletionRequest {
     "sessionID": string;
@@ -771,158 +707,24 @@ export interface SSHProfileImportResult {
     "profiles": SSHProfile[] | null;
 }
 
-export interface ServiceActionItemResult {
-    "id": string;
-    "name": string;
-    "error"?: string;
-}
+export type ServiceActionRequest = servicemanager$0.ServiceActionRequest;
 
-export interface ServiceActionRequest {
-    "targetID": string;
-    "resource": ServiceResourceRef;
-    "action": string;
-}
+export type ServiceActionResult = servicemanager$0.ServiceActionResult;
 
-export interface ServiceActionResult {
-    "succeeded": ServiceActionItemResult[] | null;
-    "failed": ServiceActionItemResult[] | null;
-}
+export type ServiceInventory = servicemanager$0.ServiceInventory;
 
-export interface ServiceInventory {
-    "target": ServiceTarget;
-    "docker": ServiceRuntimeStatus;
-    "pm2": ServiceRuntimeStatus;
-    "systemd": ServiceRuntimeStatus;
-    "systemdSystem": ServiceRuntimeStatus;
-    "systemdUser": ServiceRuntimeStatus;
-    "dockerGroups": DockerComposeGroup[] | null;
-    "containers": DockerContainer[] | null;
-    "pm2Processes": PM2Process[] | null;
-    "systemUnits": SystemdUnit[] | null;
-}
+export type ServiceLogSnapshot = servicemanager$0.ServiceLogSnapshot;
 
-export interface ServiceLogFilter {
-    "wholeWord": boolean;
-    "query": string;
-    "regex": boolean;
-    "caseSensitive": boolean;
-    "streams": string[] | null;
-}
+export type ServiceMetricTrend = servicemanager$0.ServiceMetricTrend;
 
-export interface ServiceLogLine {
-    "sequence": number;
-    "monitorID": string;
-    "runtime": string;
-    "resourceID": string;
-    "name": string;
-    "timestamp"?: string;
-    "receivedAt": string;
-    "stream": string;
-    "text": string;
-}
-
-export interface ServiceLogSnapshot {
-    "highlightPatterns": { [_ in string]?: string } | null;
-    "highlightPattern": string;
-    "lines": ServiceLogLine[] | null;
-    "maxSequence": number;
-    "truncated": boolean;
-}
-
-export interface ServiceMetricAvailability {
-    "cpu": string;
-    "memory": string;
-    "network": string;
-    "disk": string;
-}
-
-export interface ServiceMetricSample {
-    "targetID": string;
-    "targetName": string;
-    "kind": string;
-    "runtime": string;
-    "id": string;
-    "name": string;
-    "group"?: string;
-    "status"?: string;
-    "cpuCores": number;
-    "cpuPercent"?: number | null;
-    "cpuTimeNS"?: number | null;
-    "memoryBytes"?: number | null;
-    "memoryLimit"?: number | null;
-    "networkRxBytes"?: number | null;
-    "networkTxBytes"?: number | null;
-    "diskReadBytes"?: number | null;
-    "diskWriteBytes"?: number | null;
-    "availability": ServiceMetricAvailability;
-    "partial"?: boolean;
-}
-
-export interface ServiceMetricSnapshot {
-    "target": ServiceTarget;
-    "timestamp": string;
-    "samples": ServiceMetricSample[] | null;
-    "errors": { [_ in string]?: string } | null;
-    "error"?: string;
-}
-
-/**
- * ServiceMetricTrend 是一次趋势拉取的返回：Snapshots 为每个目标的最新快照（表格与错误展示），
- * Points 为序列号大于请求游标的增量点。
- */
-export interface ServiceMetricTrend {
-    "running": boolean;
-    "sequence": number;
-    "snapshots": ServiceMetricSnapshot[] | null;
-    "points": ServiceMetricTrendPoint[] | null;
-}
-
-/**
- * ServiceMetricTrendPoint 是后端换算后的趋势点：CPU 与网络/磁盘速率都已按相邻采样算好，
- * 前端只按时间序列绘制，不再自己维护上一次采样。
- */
-export interface ServiceMetricTrendPoint {
-    "key": string;
-    "sequence": number;
-    "timestamp": number;
-    "cpu"?: number | null;
-    "memory"?: number | null;
-    "memoryLimit"?: number | null;
-    "networkRx"?: number | null;
-    "networkTx"?: number | null;
-    "diskRead"?: number | null;
-    "diskWrite"?: number | null;
-}
-
-export interface ServiceResourceRef {
-    "runtime": string;
-    "id": string;
-    "scope"?: string;
-    "name"?: string;
-    "group"?: string;
-}
-
-export interface ServiceRuntimeStatus {
-    "available": boolean;
-    "error"?: string;
-}
-
-export interface ServiceTarget {
-    "id": string;
-    "name": string;
-    "kind": string;
-    "sshProfileID"?: string;
-}
+export type ServiceTarget = servicemanager$0.ServiceTarget;
 
 export interface SidebarToolConfig {
     "id": string;
     "enabled": boolean;
 }
 
-export interface StartLogMonitorsRequest {
-    "targetID": string;
-    "resources": ServiceResourceRef[] | null;
-}
+export type StartLogMonitorsRequest = servicemanager$0.StartLogMonitorsRequest;
 
 /**
  * SystemInfo 描述运行 TinkerKit 的操作系统环境。
@@ -933,24 +735,7 @@ export interface SystemInfo {
     "arch": string;
 }
 
-export interface SystemdUnit {
-    "id": string;
-    "name": string;
-    "description": string;
-    "loadState": string;
-    "activeState": string;
-    "subState": string;
-    "scope": string;
-    "execStart": string;
-    "fragmentPath": string;
-}
-
-export interface SystemdUnitDetail {
-    "unit": SystemdUnit;
-    "mainPID": number;
-    "execStart": string;
-    "fragmentPath": string;
-}
+export type SystemdUnitDetail = servicemanager$0.SystemdUnitDetail;
 
 export interface TextGeneratorSource {
     "id": string;

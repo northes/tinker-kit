@@ -13,14 +13,16 @@ import { format } from 'date-fns';
 import { Clipboard } from '@wailsio/runtime';
 import { useTranslation } from 'react-i18next';
 import type {
-  DockerContainer,
   DockerContainerDetail,
   LogMonitor,
   PM2ProcessDetail,
-  ServiceLogLine,
   ServiceTarget,
   SystemdUnitDetail,
 } from '../../../bindings/tinkerkit/models';
+import type {
+  DockerContainer,
+  ServiceLogLine,
+} from '../../../bindings/tinkerkit/internal/servicemanager/models';
 import { ansiPlainText } from '../../lib/ansi';
 import { formatBackendError } from '../../lib/backend-error';
 import { SaveText } from '../../../bindings/tinkerkit/fileservice';

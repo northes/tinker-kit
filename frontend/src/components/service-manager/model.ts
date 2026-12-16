@@ -1,12 +1,14 @@
 import { useTranslation } from 'react-i18next';
 import type {
-  DockerContainer,
   LogMonitor,
   ServiceInventory,
-  ServiceLogLine,
-  ServiceResourceRef,
   ServiceTarget,
 } from '../../../bindings/tinkerkit/models';
+import type {
+  DockerContainer,
+  ServiceLogLine,
+  ServiceResourceRef,
+} from '../../../bindings/tinkerkit/internal/servicemanager/models';
 import { backendErrorKey } from '../../lib/backend-error';
 import { isLocalSource, sourceLabel } from '../../lib/local-source';
 

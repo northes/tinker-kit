@@ -2,9 +2,9 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
   LogMonitor,
-  ServiceMetricSample,
   ServiceTarget,
 } from '../../bindings/tinkerkit/models';
+import type { ServiceMetricSample } from '../../bindings/tinkerkit/internal/servicemanager/models';
 import { useServiceMetricTrend } from '../hooks/useServiceMetricTrend';
 import { formatMetricBytes as formatBytes } from '../lib/byte-format';
 import { ScrollArea } from './ui/scroll-area';

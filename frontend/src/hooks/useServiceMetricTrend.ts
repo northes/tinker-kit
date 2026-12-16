@@ -7,7 +7,7 @@ import {
 import type {
   ServiceMetricSnapshot,
   ServiceMetricTrendPoint,
-} from '../../bindings/tinkerkit/models';
+} from '../../bindings/tinkerkit/internal/servicemanager/models';
 
 // 与 Go 端 serviceMetricInterval / serviceMetricRetention 对应。
 export const SERVICE_METRIC_INTERVAL = 5000;

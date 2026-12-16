@@ -2,9 +2,9 @@ import { Cube, DesktopTower, Queue, Trash } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import type {
   ServiceInventory,
-  ServiceResourceRef,
   ServiceTarget,
 } from '../../../bindings/tinkerkit/models';
+import type { ServiceResourceRef } from '../../../bindings/tinkerkit/internal/servicemanager/models';
 import { ToolEmptyState } from '../shared';
 import { Button } from '../ui/button';
 import { ScrollArea } from '../ui/scroll-area';

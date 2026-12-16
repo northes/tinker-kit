@@ -13,13 +13,13 @@ import {
 } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ServiceInventory } from '../../../bindings/tinkerkit/models';
 import type {
   DockerComposeGroup,
   DockerContainer,
-  ServiceInventory,
   ServiceResourceRef,
   SystemdUnit,
-} from '../../../bindings/tinkerkit/models';
+} from '../../../bindings/tinkerkit/internal/servicemanager/models';
 import { Button } from '../ui/button';
 import {
   ContextMenu,

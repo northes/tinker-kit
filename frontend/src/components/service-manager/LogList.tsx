@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ServiceLogLine } from '../../../bindings/tinkerkit/models';
+import type { ServiceLogLine } from '../../../bindings/tinkerkit/internal/servicemanager/models';
 import { ansiPlainText, parseAnsi, type AnsiSpan } from '../../lib/ansi';
 import { WheelText } from '../shared';
 import { Button } from '../ui/button';

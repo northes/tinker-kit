@@ -1,4 +1,4 @@
-package main
+package servicemanager
 
 import (
 	"context"
@@ -10,72 +10,6 @@ import (
 	"sync"
 	"time"
 )
-
-const serviceMetricTimeout = 25 * time.Second
-const serviceMetricInterval = 5 * time.Second
-const serviceMetricRetention = 24 * time.Hour
-const metricHostParseError = "metric-host-parse-failed"
-
-type ServiceMetricAvailability struct {
-	CPU     string `json:"cpu"`
-	Memory  string `json:"memory"`
-	Network string `json:"network"`
-	Disk    string `json:"disk"`
-}
-
-type ServiceMetricSample struct {
-	TargetID       string                    `json:"targetID"`
-	TargetName     string                    `json:"targetName"`
-	Kind           string                    `json:"kind"`
-	Runtime        string                    `json:"runtime"`
-	ID             string                    `json:"id"`
-	Name           string                    `json:"name"`
-	Group          string                    `json:"group,omitempty"`
-	Status         string                    `json:"status,omitempty"`
-	CPUCores       int                       `json:"cpuCores"`
-	CPUPercent     *float64                  `json:"cpuPercent,omitempty"`
-	CPUTimeNS      *float64                  `json:"cpuTimeNS,omitempty"`
-	MemoryBytes    *float64                  `json:"memoryBytes,omitempty"`
-	MemoryLimit    *float64                  `json:"memoryLimit,omitempty"`
-	NetworkRxBytes *float64                  `json:"networkRxBytes,omitempty"`
-	NetworkTxBytes *float64                  `json:"networkTxBytes,omitempty"`
-	DiskReadBytes  *float64                  `json:"diskReadBytes,omitempty"`
-	DiskWriteBytes *float64                  `json:"diskWriteBytes,omitempty"`
-	Availability   ServiceMetricAvailability `json:"availability"`
-	Partial        bool                      `json:"partial,omitempty"`
-}
-
-type ServiceMetricSnapshot struct {
-	Target    ServiceTarget         `json:"target"`
-	Timestamp string                `json:"timestamp"`
-	Samples   []ServiceMetricSample `json:"samples"`
-	Errors    map[string]string     `json:"errors"`
-	Error     string                `json:"error,omitempty"`
-}
-
-// ServiceMetricTrendPoint 是后端换算后的趋势点：CPU 与网络/磁盘速率都已按相邻采样算好，
-// 前端只按时间序列绘制，不再自己维护上一次采样。
-type ServiceMetricTrendPoint struct {
-	Key         string   `json:"key"`
-	Sequence    uint64   `json:"sequence"`
-	Timestamp   int64    `json:"timestamp"`
-	CPU         *float64 `json:"cpu,omitempty"`
-	Memory      *float64 `json:"memory,omitempty"`
-	MemoryLimit *float64 `json:"memoryLimit,omitempty"`
-	NetworkRx   *float64 `json:"networkRx,omitempty"`
-	NetworkTx   *float64 `json:"networkTx,omitempty"`
-	DiskRead    *float64 `json:"diskRead,omitempty"`
-	DiskWrite   *float64 `json:"diskWrite,omitempty"`
-}
-
-// ServiceMetricTrend 是一次趋势拉取的返回：Snapshots 为每个目标的最新快照（表格与错误展示），
-// Points 为序列号大于请求游标的增量点。
-type ServiceMetricTrend struct {
-	Running   bool                      `json:"running"`
-	Sequence  uint64                    `json:"sequence"`
-	Snapshots []ServiceMetricSnapshot   `json:"snapshots"`
-	Points    []ServiceMetricTrendPoint `json:"points"`
-}
 
 type serviceMetricRaw struct {
 	timestamp time.Time
@@ -96,7 +30,7 @@ type hostMetricValues struct {
 
 // StartServiceMetrics 启动常驻采样：按固定间隔采集目标，并在内存保留最近一小时的趋势，
 // 页面离开后仍继续。幂等：目标集合未变时重复调用无副作用，目标变化时替换采样循环。
-func (s *ServiceManagerService) StartServiceMetrics(targetIDs []string) error {
+func (s *Service) StartServiceMetrics(targetIDs []string) error {
 	if s == nil {
 		return nil
 	}
@@ -129,7 +63,7 @@ func (s *ServiceManagerService) StartServiceMetrics(targetIDs []string) error {
 }
 
 // StopServiceMetrics 停止常驻采样，保留已缓存趋势，恢复后继续追加。
-func (s *ServiceManagerService) StopServiceMetrics() error {
+func (s *Service) StopServiceMetrics() error {
 	if s == nil {
 		return nil
 	}
@@ -145,7 +79,7 @@ func (s *ServiceManagerService) StopServiceMetrics() error {
 }
 
 // GetServiceMetricsTrend 返回序号大于 sinceSequence 的增量趋势点，以及每个目标的最新快照。
-func (s *ServiceManagerService) GetServiceMetricsTrend(sinceSequence uint64) ServiceMetricTrend {
+func (s *Service) GetServiceMetricsTrend(sinceSequence uint64) ServiceMetricTrend {
 	result := ServiceMetricTrend{Running: false, Snapshots: []ServiceMetricSnapshot{}, Points: []ServiceMetricTrendPoint{}}
 	if s == nil {
 		return result
@@ -167,7 +101,7 @@ func (s *ServiceManagerService) GetServiceMetricsTrend(sinceSequence uint64) Ser
 	return result
 }
 
-func (s *ServiceManagerService) runServiceMetrics(ctx context.Context, ids []string) {
+func (s *Service) runServiceMetrics(ctx context.Context, ids []string) {
 	ticker := time.NewTicker(serviceMetricInterval)
 	defer ticker.Stop()
 	for {
@@ -180,7 +114,7 @@ func (s *ServiceManagerService) runServiceMetrics(ctx context.Context, ids []str
 	}
 }
 
-func (s *ServiceManagerService) sampleServiceMetrics(ctx context.Context, ids []string) {
+func (s *Service) sampleServiceMetrics(ctx context.Context, ids []string) {
 	results := make([]ServiceMetricSnapshot, len(ids))
 	var wg sync.WaitGroup
 	for index, id := range ids {
@@ -215,7 +149,7 @@ func (s *ServiceManagerService) sampleServiceMetrics(ctx context.Context, ids []
 	s.trimServiceMetricPointsLocked(timestamp)
 }
 
-func (s *ServiceManagerService) trimServiceMetricPointsLocked(timestamp time.Time) {
+func (s *Service) trimServiceMetricPointsLocked(timestamp time.Time) {
 	cutoff := timestamp.Add(-serviceMetricRetention).UnixMilli()
 	index := 0
 	for index < len(s.metricPoints) && s.metricPoints[index].Timestamp < cutoff {
@@ -232,7 +166,7 @@ func (s *ServiceManagerService) trimServiceMetricPointsLocked(timestamp time.Tim
 	}
 }
 
-func (s *ServiceManagerService) pruneServiceMetricStateLocked(targetIDs []string) {
+func (s *Service) pruneServiceMetricStateLocked(targetIDs []string) {
 	keep := make(map[string]bool, len(targetIDs))
 	for _, id := range targetIDs {
 		keep[id] = true
@@ -334,7 +268,7 @@ func copyMetricFloat(value *float64) *float64 {
 	return &copied
 }
 
-func (s *ServiceManagerService) collectServiceMetricSnapshot(targetID string) ServiceMetricSnapshot {
+func (s *Service) collectServiceMetricSnapshot(targetID string) ServiceMetricSnapshot {
 	target, source, dockerCLI, err := s.targetSnapshot(targetID)
 	snapshot := ServiceMetricSnapshot{
 		Target:    target,
@@ -452,7 +386,7 @@ else
   printf '__TK_METRIC__\tunknown\t1\t\t\t\t\t\t\t\n'
 fi`
 
-func (s *ServiceManagerService) collectHostMetrics(ctx context.Context, source ImageSource) (hostMetricValues, error) {
+func (s *Service) collectHostMetrics(ctx context.Context, source TargetSource) (hostMetricValues, error) {
 	out, err := s.run(ctx, source, "sh", "-lc", hostMetricScript)
 	if err != nil {
 		return hostMetricValues{CPUCores: 1}, err
@@ -515,7 +449,7 @@ type dockerMetricJSON struct {
 	BlockIO  string `json:"BlockIO"`
 }
 
-func (s *ServiceManagerService) collectDockerMetrics(ctx context.Context, source ImageSource, cli string, target ServiceTarget, cores int) ([]ServiceMetricSample, error) {
+func (s *Service) collectDockerMetrics(ctx context.Context, source TargetSource, cli string, target ServiceTarget, cores int) ([]ServiceMetricSample, error) {
 	containers, err := s.listContainers(ctx, source, cli)
 	if err != nil {
 		return nil, err
@@ -666,7 +600,7 @@ func parseMetricBytes(value string) *float64 {
 	return &result
 }
 
-func (s *ServiceManagerService) collectPM2Metrics(ctx context.Context, source ImageSource, target ServiceTarget, cores int) ([]ServiceMetricSample, error) {
+func (s *Service) collectPM2Metrics(ctx context.Context, source TargetSource, target ServiceTarget, cores int) ([]ServiceMetricSample, error) {
 	processes, err := s.listPM2(ctx, source)
 	if err != nil {
 		return nil, err
@@ -696,7 +630,7 @@ type systemdMetricValues struct {
 	DiskWriteBytes *float64
 }
 
-func (s *ServiceManagerService) collectSystemdMetrics(ctx context.Context, source ImageSource, target ServiceTarget, cores int) ([]ServiceMetricSample, error) {
+func (s *Service) collectSystemdMetrics(ctx context.Context, source TargetSource, target ServiceTarget, cores int) ([]ServiceMetricSample, error) {
 	result := []ServiceMetricSample{}
 	var firstErr error
 	for _, scope := range []string{"system", "user"} {
@@ -742,7 +676,7 @@ func (s *ServiceManagerService) collectSystemdMetrics(ctx context.Context, sourc
 	return result, firstErr
 }
 
-func (s *ServiceManagerService) systemdMetricValues(ctx context.Context, source ImageSource, scope string, units []SystemdUnit) (map[string]systemdMetricValues, error) {
+func (s *Service) systemdMetricValues(ctx context.Context, source TargetSource, scope string, units []SystemdUnit) (map[string]systemdMetricValues, error) {
 	result := map[string]systemdMetricValues{}
 	var firstErr error
 	for start := 0; start < len(units); start += 40 {

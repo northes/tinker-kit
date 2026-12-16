@@ -3,13 +3,15 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LogFilterHistory } from '../../bindings/tinkerkit/configservice';
 import type {
-  DockerContainer,
   LogMonitor,
   ServiceInventory,
-  ServiceLogLine,
-  ServiceResourceRef,
   ServiceTarget,
 } from '../../bindings/tinkerkit/models';
+import type {
+  DockerContainer,
+  ServiceLogLine,
+  ServiceResourceRef,
+} from '../../bindings/tinkerkit/internal/servicemanager/models';
 import {
   ClearLogBuffer,
   GetLogMonitors,

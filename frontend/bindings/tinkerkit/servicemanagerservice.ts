@@ -29,24 +29,14 @@ export function GetPM2ProcessDetail(targetID: string, id: string): $CancellableP
     return $Call.ByID(3326226124, targetID, id);
 }
 
-/**
- * GetServiceInventory 的 ctx 来自 Wails 绑定调用；前端取消时会中断正在连接的
- * Docker、PM2 与 systemd 查询，而不是继续占用 SSH 会话。
- */
 export function GetServiceInventory(targetID: string): $CancellablePromise<$models.ServiceInventory> {
     return $Call.ByID(3946829964, targetID);
 }
 
-/**
- * GetServiceMetricsTrend 返回序号大于 sinceSequence 的增量趋势点，以及每个目标的最新快照。
- */
 export function GetServiceMetricsTrend(sinceSequence: number): $CancellablePromise<$models.ServiceMetricTrend> {
     return $Call.ByID(1270442776, sinceSequence);
 }
 
-/**
- * GetServiceTargets 返回配置中选择的目标主机，而不是全部 SSH 配置。
- */
 export function GetServiceTargets(): $CancellablePromise<$models.ServiceTarget[] | null> {
     return $Call.ByID(3716726534);
 }
@@ -55,9 +45,6 @@ export function GetSystemdUnitDetail(targetID: string, id: string, scope: string
     return $Call.ByID(2397776011, targetID, id, scope);
 }
 
-/**
- * PerformServiceAction 的 ctx 来自 Wails 绑定调用；前端取消时终止正在执行的远端命令。
- */
 export function PerformServiceAction(req: $models.ServiceActionRequest): $CancellablePromise<$models.ServiceActionResult> {
     return $Call.ByID(3907040841, req);
 }
@@ -70,10 +57,6 @@ export function RemoveLogMonitor(id: string): $CancellablePromise<void> {
     return $Call.ByID(3662118083, id);
 }
 
-/**
- * SaveServiceTargets 只持久化容器与服务工具选择的目标主机；SSH 凭据保存在
- * ConfigService.SSHProfiles，目标仅引用配置 ID。
- */
 export function SaveServiceTargets(targets: $models.ServiceTarget[] | null): $CancellablePromise<void> {
     return $Call.ByID(3567274549, targets);
 }
@@ -82,10 +65,6 @@ export function StartLogMonitors(req: $models.StartLogMonitorsRequest): $Cancell
     return $Call.ByID(2470409618, req);
 }
 
-/**
- * StartServiceMetrics 启动常驻采样：按固定间隔采集目标，并在内存保留最近一小时的趋势，
- * 页面离开后仍继续。幂等：目标集合未变时重复调用无副作用，目标变化时替换采样循环。
- */
 export function StartServiceMetrics(targetIDs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(3954851097, targetIDs);
 }
@@ -94,9 +73,6 @@ export function StopLogMonitor(id: string): $CancellablePromise<void> {
     return $Call.ByID(541653847, id);
 }
 
-/**
- * StopServiceMetrics 停止常驻采样，保留已缓存趋势，恢复后继续追加。
- */
 export function StopServiceMetrics(): $CancellablePromise<void> {
     return $Call.ByID(2734069575);
 }
