@@ -7,6 +7,12 @@ import * as audioconvert$0 from "./internal/audioconvert/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as jsonpipeline$0 from "./internal/jsonpipeline/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as networktest$0 from "./internal/networktest/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as port$0 from "./internal/port/models.js";
 
 export type AudioExportRequest = audioconvert$0.ExportRequest;
 
@@ -493,44 +499,11 @@ export interface LogMonitor {
     "truncated": boolean;
 }
 
-export interface NetworkInterface {
-    "name": string;
-    "index": number;
-    "addresses": string[] | null;
-}
+export type NetworkInterface = networktest$0.NetworkInterface;
 
-export interface NetworkTestRequest {
-    "runID": string;
-    "protocol": string;
-    "target": string;
-    "payload": string;
-    "method": string;
-    "headers": string;
-    "body": string;
-    "hasBody": boolean;
-    "sourceID": string;
-    "userAgent": string;
-    "timeoutMillis": number;
-    "skipTLSVerify": boolean;
-    "maxRedirects": number;
-    "proxyType": string;
-    "proxyAddress": string;
-    "dnsAddress": string;
-    "dnsMode": string;
-    "interfaceName": string;
-}
+export type NetworkTestRequest = networktest$0.NetworkTestRequest;
 
-export interface NetworkTestResult {
-    "runID": string;
-    "protocol": string;
-    "target": string;
-    "status": string;
-    "startedAt": number;
-    "finishedAt": number;
-    "durationMillis": number;
-    "error": string;
-    "stages": NetworkTestStage[] | null;
-}
+export type NetworkTestResult = networktest$0.NetworkTestResult;
 
 /**
  * NetworkTestSettings 保存网络测试工具当前使用的请求、超时和高级选项。
@@ -560,20 +533,6 @@ export interface NetworkTestSource {
     "name": string;
     "kind": string;
     "sshProfileID": string;
-}
-
-export interface NetworkTestStage {
-    "runID": string;
-    "id": string;
-    "status": string;
-    "startedAt": number;
-    "finishedAt": number;
-    "durationMillis": number;
-    "request": string;
-    "response": string;
-    "statusCode": number;
-    "meta": { [_ in string]?: string } | null;
-    "error": string;
 }
 
 export interface PM2Process {
@@ -637,68 +596,18 @@ export interface PortColumnWidths {
     "forwards": number[] | null;
 }
 
-export interface PortEntry {
-    "port": number;
-    "address": string;
-    "protocol": string;
-    "pid": number;
-    "name": string;
-    "user": string;
-    "path": string;
-
-    /**
-     * CommandLine 是完整 argv。内核 comm 只有可执行名（pm2 托管的 node 应用统一是 node），
-     * 脚本路径、启动参数和进程标题只存在于这里。
-     */
-    "commandLine": string;
-    "parentPID": number;
-    "parentPath": string;
-}
-
-export interface PortForward {
-    "id": string;
-    "name": string;
-    "sourceID": string;
-    "direction": string;
-    "listenHost": string;
-    "listenPort": number;
-    "targetHost": string;
-    "targetPort": number;
-    "status": string;
-    "retries": number;
-    "error"?: string;
-}
-
 /**
- * PortForwardConfig 是转发定义（持久化部分）；运行态（状态、重试、错误）只存在于内存。
+ * 以下类型别名保持 Wails 导出签名与 frontend/bindings 完全一致。
  */
-export interface PortForwardConfig {
-    "id": string;
-    "name": string;
-    "sourceID": string;
-    "direction": string;
-    "listenHost": string;
-    "listenPort": number;
-    "targetHost": string;
-    "targetPort": number;
-}
+export type PortEntry = port$0.Entry;
 
-export interface PortForwardRequest {
-    "name": string;
-    "sourceID": string;
-    "direction": string;
-    "listenHost": string;
-    "listenPort": number;
-    "targetHost": string;
-    "targetPort": number;
-}
+export type PortForward = port$0.Forward;
 
-export interface PortSource {
-    "id": string;
-    "name": string;
-    "kind": string;
-    "sshProfileID": string;
-}
+export type PortForwardConfig = port$0.ForwardConfig;
+
+export type PortForwardRequest = port$0.ForwardRequest;
+
+export type PortSource = port$0.Source;
 
 export interface QueryLogBufferRequest {
     "monitorIDs": string[] | null;

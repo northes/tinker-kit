@@ -1,4 +1,4 @@
-package main
+package networktest
 
 import (
 	"bufio"
@@ -160,26 +160,20 @@ func newNetworkRoute(run *networkTestRun, request NetworkTestRequest) (*networkR
 }
 
 func newSSHNetworkRoute(run *networkTestRun, request NetworkTestRequest) (*networkRoute, error) {
-	if run.profile == nil {
-		return nil, networkTestError("networkTestTool.backend.sourceProfileMissing")
+	if run.source.DialSSH == nil {
+		return nil, run.service.formatError("networkTestTool.backend.sourceProfileMissing")
 	}
 	route := &networkRoute{run: run, request: request}
-	meta := map[string]string{"source": run.source.Name, "host": run.profile.Host, "outbound": "ssh"}
+	meta := map[string]string{"source": run.source.Name, "host": run.source.SSHHost, "outbound": "ssh"}
 	route.stage("ssh-connect", "running", NetworkTestStage{Meta: meta})
-	language := "zh-CN"
-	profiles := []SSHProfile{*run.profile}
-	if run.service != nil && run.service.config != nil {
-		language = run.service.config.Get().Language
-		profiles = replaceSSHProfile(run.service.config.GetSSHProfiles(), *run.profile)
-	}
-	client, err := dialSSHProfileClient(run.ctx, profiles, *run.profile, language)
+	client, err := run.source.DialSSH(run.ctx)
 	if err != nil {
-		failure := userErrorCause("networkTestTool.backend.sshConnectFailed", err)
+		failure := run.service.formatErrorCause("networkTestTool.backend.sshConnectFailed", err)
 		route.fail("ssh-connect", failure)
 		return nil, failure
 	}
 	route.stage("ssh-connect", "success", NetworkTestStage{Meta: meta})
-	route.closeRemote = func() { closeSSHClient(client) }
+	route.closeRemote = func() { _ = client.Close() }
 	route.remoteDial = func(ctx context.Context, network, address string) (net.Conn, error) {
 		resolver := "ssh-remote"
 		if host, _, err := net.SplitHostPort(address); err == nil && net.ParseIP(strings.Trim(host, "[]")) != nil {
@@ -193,13 +187,13 @@ func newSSHNetworkRoute(run *networkTestRun, request NetworkTestRequest) (*netwo
 			"targetResolution":   "ssh-remote",
 			"outbound":           "ssh",
 			"reachability":       "unverified",
-			"remoteSSHHost":      run.profile.Host,
+			"remoteSSHHost":      run.source.SSHHost,
 			"remoteRouteAddress": address,
 		}
 		route.stage("ssh-forward", "running", NetworkTestStage{Request: network + " " + address, Meta: stageMeta})
 		conn, err := client.DialContext(ctx, network, address)
 		if err != nil {
-			failure := networkTestErrorParamsCause("networkTestTool.backend.sshForwardFailed", map[string]any{"target": address}, err)
+			failure := run.service.formatErrorParamsCause("networkTestTool.backend.sshForwardFailed", map[string]any{"target": address}, err)
 			route.fail("ssh-forward", failure)
 			return nil, failure
 		}

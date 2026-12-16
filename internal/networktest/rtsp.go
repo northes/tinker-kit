@@ -1,4 +1,4 @@
-package main
+package networktest
 
 import (
 	"bufio"
@@ -402,10 +402,14 @@ func (s *rtspSession) exchange(method, uri, userAgent string, extraHeaders map[s
 	return readRTSPResponse(s.reader)
 }
 
-// sanitizeHeaderValue 去掉头部值里的 CR/LF：这些值会直接写进（手写的）请求文本，不能让它切断报文
+// SanitizeHeaderValue 去掉头部值里的 CR/LF：这些值会直接写进（手写的）请求文本，不能让它切断报文
 // 或插入新的头部行。
-func sanitizeHeaderValue(value string) string {
+func SanitizeHeaderValue(value string) string {
 	return strings.NewReplacer("\r", "", "\n", "").Replace(value)
+}
+
+func sanitizeHeaderValue(value string) string {
+	return SanitizeHeaderValue(value)
 }
 
 // formatRTSPRequest 生成 RTSP 请求文本。URI 与头部值里的 CR/LF 会被移除，避免请求拆分。

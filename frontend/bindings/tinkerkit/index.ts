@@ -88,7 +88,6 @@ export type {
     NetworkTestResult,
     NetworkTestSettings,
     NetworkTestSource,
-    NetworkTestStage,
     PM2Process,
     PM2ProcessDetail,
     PipelineCompletionResponse,

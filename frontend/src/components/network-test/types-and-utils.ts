@@ -1,9 +1,9 @@
 import type { TFunction } from 'i18next';
+import type { NetworkTestStage as BackendNetworkTestStage } from '../../../bindings/tinkerkit/internal/networktest/models';
 import type {
   NetworkTestResult,
   NetworkTestSettings,
   NetworkTestSource,
-  NetworkTestStage as BackendNetworkTestStage,
 } from '../../../bindings/tinkerkit/models';
 import { isLocalSource } from '../../lib/local-source';
 import { createLastSourceMemory } from '../../lib/last-source';
