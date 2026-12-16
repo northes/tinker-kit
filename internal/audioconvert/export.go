@@ -1,4 +1,4 @@
-package main
+package audioconvert
 
 import (
 	"context"
@@ -25,18 +25,18 @@ type audioExportLayout struct {
 
 // ConvertExport 顺序转换一批音频，每个 item 就是一首歌。
 // 取消只停止尚未开始的文件，已开始的写完整。
-func (s *AudioConvertService) ConvertExport(ctx context.Context, req AudioExportRequest) (AudioExportResult, error) {
+func (s *Service) ConvertExport(ctx context.Context, req ExportRequest) (ExportResult, error) {
 	formats, err := req.validate()
 	if err != nil {
-		return AudioExportResult{}, err
+		return ExportResult{}, err
 	}
 	paths := s.findTools()
 	if !paths.ready() {
-		return AudioExportResult{}, userError("errors.audio.toolsMissing")
+		return ExportResult{}, userError("errors.audio.toolsMissing")
 	}
 	outputDir, err := audioExportDirectory(req.OutputDir)
 	if err != nil {
-		return AudioExportResult{}, err
+		return ExportResult{}, err
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -45,7 +45,7 @@ func (s *AudioConvertService) ConvertExport(ctx context.Context, req AudioExport
 		s.mu.Lock()
 		if s.runs[req.RunID] != nil {
 			s.mu.Unlock()
-			return AudioExportResult{}, userError("errors.audio.exportAlreadyRunning")
+			return ExportResult{}, userError("errors.audio.exportAlreadyRunning")
 		}
 		s.runs[req.RunID] = cancel
 		s.mu.Unlock()
@@ -56,10 +56,10 @@ func (s *AudioConvertService) ConvertExport(ctx context.Context, req AudioExport
 		}()
 	}
 
-	result := AudioExportResult{Items: make([]AudioExportItemResult, len(req.Items))}
+	result := ExportResult{Items: make([]ExportItemResult, len(req.Items))}
 	for index, item := range req.Items {
-		result.Items[index] = AudioExportItemResult{
-			Path: item.Path, Total: 1, Failures: []AudioExportFailure{},
+		result.Items[index] = ExportItemResult{
+			Path: item.Path, Total: 1, Failures: []ExportFailure{},
 		}
 	}
 	if ctx.Err() != nil {
@@ -107,7 +107,7 @@ func (s *AudioConvertService) ConvertExport(ctx context.Context, req AudioExport
 }
 
 // buildAudioExportLayout 依据 KeepStructure 与 Root 计算每条音频的目标子目录与文件名。
-func buildAudioExportLayout(items []AudioExportItem, outputDir string, keepStructure bool) audioExportLayout {
+func buildAudioExportLayout(items []ExportItem, outputDir string, keepStructure bool) audioExportLayout {
 	layout := audioExportLayout{
 		files:       make([]audioFilePlan, len(items)),
 		directories: make(map[string]struct{}),
@@ -170,16 +170,16 @@ func audioExportDirectory(path string) (string, error) {
 	return output, nil
 }
 
-func (row *AudioExportItemResult) fail(relative string, err error) {
-	row.Failures = append(row.Failures, AudioExportFailure{RelativePath: relative, Reason: err.Error()})
+func (row *ExportItemResult) fail(relative string, err error) {
+	row.Failures = append(row.Failures, ExportFailure{RelativePath: relative, Reason: err.Error()})
 }
 
-func (s *AudioConvertService) reportAudioProgress(runID string, index int, row *AudioExportItemResult) {
-	s.emitProgress(audioExportProgress{RunID: runID, ItemIndex: index, Processed: row.Processed, Total: row.Total})
+func (s *Service) reportAudioProgress(runID string, index int, row *ExportItemResult) {
+	s.emitProgress(ExportProgress{RunID: runID, ItemIndex: index, Processed: row.Processed, Total: row.Total})
 }
 
 // convertAudioItem 转换一首歌并独占发布结果，返回最终路径与是否因重名改号。
-func (s *AudioConvertService) convertAudioItem(ctx context.Context, ffmpeg string, plan audioFilePlan, item AudioExportItem, format audioFormat, directories map[string]struct{}) (string, bool, error) {
+func (s *Service) convertAudioItem(ctx context.Context, ffmpeg string, plan audioFilePlan, item ExportItem, format audioFormat, directories map[string]struct{}) (string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}

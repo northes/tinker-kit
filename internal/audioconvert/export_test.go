@@ -1,4 +1,4 @@
-package main
+package audioconvert
 
 import (
 	"context"
@@ -9,8 +9,8 @@ import (
 )
 
 // audioItem 构造一条带最终参数的音频导出项，无损格式不带比特率。
-func audioItem(path, root, format string) AudioExportItem {
-	item := AudioExportItem{Path: path, Root: root, Format: format}
+func audioItem(path, root, format string) ExportItem {
+	item := ExportItem{Path: path, Root: root, Format: format}
 	if !audioFormats[format].lossless {
 		item.BitrateKbps = 128
 	}
@@ -26,8 +26,8 @@ func TestConvertExportKeepsStructureUnderRootFolder(t *testing.T) {
 	writeAudioFixture(t, filepath.Join(album, "notes.txt"), "text")
 	output := t.TempDir()
 
-	result, err := service.ConvertExport(context.Background(), AudioExportRequest{
-		Items:         []AudioExportItem{audioItem(nested, album, "flac"), audioItem(loose, album, "flac")},
+	result, err := service.ConvertExport(context.Background(), ExportRequest{
+		Items:         []ExportItem{audioItem(nested, album, "flac"), audioItem(loose, album, "flac")},
 		OutputDir:     output,
 		KeepStructure: true,
 	})
@@ -72,8 +72,8 @@ func TestConvertExportReusesExistingStructureFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := service.ConvertExport(context.Background(), AudioExportRequest{
-		Items: []AudioExportItem{audioItem(source, album, "mp3")}, OutputDir: output, KeepStructure: true,
+	result, err := service.ConvertExport(context.Background(), ExportRequest{
+		Items: []ExportItem{audioItem(source, album, "mp3")}, OutputDir: output, KeepStructure: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -88,8 +88,8 @@ func TestConvertExportKeepsLooseFilesFlatWhenStructureEnabled(t *testing.T) {
 	source := writeAudioFixture(t, filepath.Join(t.TempDir(), "deep", "song.mp3"), "AUDIO")
 	output := t.TempDir()
 
-	result, err := service.ConvertExport(context.Background(), AudioExportRequest{
-		Items: []AudioExportItem{audioItem(source, "", "flac")}, OutputDir: output, KeepStructure: true,
+	result, err := service.ConvertExport(context.Background(), ExportRequest{
+		Items: []ExportItem{audioItem(source, "", "flac")}, OutputDir: output, KeepStructure: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -107,8 +107,8 @@ func TestConvertExportFlattensRootItemsWhenStructureDisabled(t *testing.T) {
 	second := writeAudioFixture(t, filepath.Join(album, "b.mp3"), "AUDIO two")
 	output := t.TempDir()
 
-	result, err := service.ConvertExport(context.Background(), AudioExportRequest{
-		Items:         []AudioExportItem{audioItem(nested, album, "mp3"), audioItem(second, album, "mp3")},
+	result, err := service.ConvertExport(context.Background(), ExportRequest{
+		Items:         []ExportItem{audioItem(nested, album, "mp3"), audioItem(second, album, "mp3")},
 		OutputDir:     output,
 		KeepStructure: false,
 	})
@@ -135,8 +135,8 @@ func TestConvertExportIncrementsDuplicateNames(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := service.ConvertExport(context.Background(), AudioExportRequest{
-		Items:     []AudioExportItem{audioItem(first, "", "flac"), audioItem(second, "", "flac")},
+	result, err := service.ConvertExport(context.Background(), ExportRequest{
+		Items:     []ExportItem{audioItem(first, "", "flac"), audioItem(second, "", "flac")},
 		OutputDir: output,
 	})
 	if err != nil {
@@ -162,8 +162,8 @@ func TestConvertExportReservesStructureDirectories(t *testing.T) {
 	nested := writeAudioFixture(t, filepath.Join(album, "song.mp3", "inner.flac"), "AUDIO")
 	output := t.TempDir()
 
-	result, err := service.ConvertExport(context.Background(), AudioExportRequest{
-		Items:         []AudioExportItem{audioItem(file, album, "mp3"), audioItem(nested, album, "mp3")},
+	result, err := service.ConvertExport(context.Background(), ExportRequest{
+		Items:         []ExportItem{audioItem(file, album, "mp3"), audioItem(nested, album, "mp3")},
 		OutputDir:     output,
 		KeepStructure: true,
 	})
@@ -179,18 +179,18 @@ func TestConvertExportReservesStructureDirectories(t *testing.T) {
 }
 
 func TestConvertExportReportsPerItemProgress(t *testing.T) {
-	var progress []audioExportProgress
-	service := newTestAudioServiceWithEmitter(t, func(event audioExportProgress) {
+	var progress []ExportProgress
+	service := newTestAudioServiceWithEmitter(t, func(event ExportProgress) {
 		progress = append(progress, event)
 	})
 	source := writeAudioFixture(t, filepath.Join(t.TempDir(), "a.mp3"), "AUDIO")
 
-	if _, err := service.ConvertExport(context.Background(), AudioExportRequest{
-		RunID: "run", Items: []AudioExportItem{audioItem(source, "", "mp3")}, OutputDir: t.TempDir(),
+	if _, err := service.ConvertExport(context.Background(), ExportRequest{
+		RunID: "run", Items: []ExportItem{audioItem(source, "", "mp3")}, OutputDir: t.TempDir(),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	want := []audioExportProgress{
+	want := []ExportProgress{
 		{RunID: "run", ItemIndex: 0, Processed: 0, Total: 1},
 		{RunID: "run", ItemIndex: 0, Processed: 1, Total: 1},
 	}
@@ -206,8 +206,8 @@ func TestConvertExportRecordsFailuresAndKeepsQueue(t *testing.T) {
 	healthy := writeAudioFixture(t, filepath.Join(root, "ok.mp3"), "AUDIO")
 	output := t.TempDir()
 
-	result, err := service.ConvertExport(context.Background(), AudioExportRequest{
-		Items:     []AudioExportItem{audioItem(broken, "", "wav"), audioItem(healthy, "", "wav")},
+	result, err := service.ConvertExport(context.Background(), ExportRequest{
+		Items:     []ExportItem{audioItem(broken, "", "wav"), audioItem(healthy, "", "wav")},
 		OutputDir: output,
 	})
 	if err != nil {
@@ -238,14 +238,14 @@ func TestConvertExportCancelsQueueWithoutLosingFinishedFile(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	service.emitProgress = func(progress audioExportProgress) {
+	service.emitProgress = func(progress ExportProgress) {
 		if progress.ItemIndex == 0 && progress.Processed == 1 {
 			cancel()
 		}
 	}
 
-	result, err := service.ConvertExport(ctx, AudioExportRequest{
-		Items:     []AudioExportItem{audioItem(first, "", "mp3"), audioItem(second, "", "mp3")},
+	result, err := service.ConvertExport(ctx, ExportRequest{
+		Items:     []ExportItem{audioItem(first, "", "mp3"), audioItem(second, "", "mp3")},
 		OutputDir: output,
 	})
 	if err != nil {
@@ -274,8 +274,8 @@ func TestConvertExportCancelBeforeStart(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	result, err := service.ConvertExport(ctx, AudioExportRequest{
-		Items: []AudioExportItem{audioItem(source, "", "mp3")}, OutputDir: t.TempDir(),
+	result, err := service.ConvertExport(ctx, ExportRequest{
+		Items: []ExportItem{audioItem(source, "", "mp3")}, OutputDir: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -292,27 +292,27 @@ func TestConvertExportRejectsInvalidRequests(t *testing.T) {
 	service := newTestAudioService(t)
 	output := t.TempDir()
 	file := writeAudioFixture(t, filepath.Join(t.TempDir(), "a.mp3"), "AUDIO")
-	if _, err := service.ConvertExport(context.Background(), AudioExportRequest{Items: []AudioExportItem{{Path: "/nope", Format: "aac"}}, OutputDir: output}); localizedErrorKey(err) != "errors.audio.formatUnsupported" {
+	if _, err := service.ConvertExport(context.Background(), ExportRequest{Items: []ExportItem{{Path: "/nope", Format: "aac"}}, OutputDir: output}); LocalizedErrorKey(err) != "errors.audio.formatUnsupported" {
 		t.Fatalf("invalid format error = %v", err)
 	}
-	if _, err := service.ConvertExport(context.Background(), AudioExportRequest{Items: []AudioExportItem{{Path: "/nope", Format: "wav", BitrateKbps: 192}}, OutputDir: output}); localizedErrorKey(err) != "errors.audio.bitrateInvalid" {
+	if _, err := service.ConvertExport(context.Background(), ExportRequest{Items: []ExportItem{{Path: "/nope", Format: "wav", BitrateKbps: 192}}, OutputDir: output}); LocalizedErrorKey(err) != "errors.audio.bitrateInvalid" {
 		t.Fatalf("lossless bitrate error = %v", err)
 	}
-	if _, err := service.ConvertExport(context.Background(), AudioExportRequest{Items: []AudioExportItem{{Path: "/nope", Format: "mp3", Volume: audioVolumePtr(250)}}, OutputDir: output}); localizedErrorKey(err) != "errors.audio.volumeInvalid" {
+	if _, err := service.ConvertExport(context.Background(), ExportRequest{Items: []ExportItem{{Path: "/nope", Format: "mp3", Volume: audioVolumePtr(250)}}, OutputDir: output}); LocalizedErrorKey(err) != "errors.audio.volumeInvalid" {
 		t.Fatalf("volume out of range error = %v", err)
 	}
-	if _, err := service.ConvertExport(context.Background(), AudioExportRequest{Items: []AudioExportItem{audioItem("/nope", "", "mp3")}, OutputDir: filepath.Join(output, "missing")}); localizedErrorKey(err) != "errors.audio.outputDirInvalid" {
+	if _, err := service.ConvertExport(context.Background(), ExportRequest{Items: []ExportItem{audioItem("/nope", "", "mp3")}, OutputDir: filepath.Join(output, "missing")}); LocalizedErrorKey(err) != "errors.audio.outputDirInvalid" {
 		t.Fatalf("missing output dir error = %v", err)
 	}
-	if _, err := service.ConvertExport(context.Background(), AudioExportRequest{Items: []AudioExportItem{audioItem(file, "", "mp3")}, OutputDir: file}); localizedErrorKey(err) != "errors.audio.outputDirInvalid" {
+	if _, err := service.ConvertExport(context.Background(), ExportRequest{Items: []ExportItem{audioItem(file, "", "mp3")}, OutputDir: file}); LocalizedErrorKey(err) != "errors.audio.outputDirInvalid" {
 		t.Fatalf("file as output dir error = %v", err)
 	}
 
 	service.mu.Lock()
 	service.runs["busy"] = func() {}
 	service.mu.Unlock()
-	_, err := service.ConvertExport(context.Background(), AudioExportRequest{RunID: "busy", Items: []AudioExportItem{audioItem(file, "", "mp3")}, OutputDir: output})
-	if localizedErrorKey(err) != "errors.audio.exportAlreadyRunning" {
+	_, err := service.ConvertExport(context.Background(), ExportRequest{RunID: "busy", Items: []ExportItem{audioItem(file, "", "mp3")}, OutputDir: output})
+	if LocalizedErrorKey(err) != "errors.audio.exportAlreadyRunning" {
 		t.Fatalf("duplicate run error = %v", err)
 	}
 }
@@ -320,8 +320,8 @@ func TestConvertExportRejectsInvalidRequests(t *testing.T) {
 func TestConvertExportRecordsUnreadableInputOnRow(t *testing.T) {
 	service := newTestAudioService(t)
 	output := t.TempDir()
-	result, err := service.ConvertExport(context.Background(), AudioExportRequest{
-		Items: []AudioExportItem{audioItem(filepath.Join(t.TempDir(), "missing.mp3"), "", "mp3")}, OutputDir: output,
+	result, err := service.ConvertExport(context.Background(), ExportRequest{
+		Items: []ExportItem{audioItem(filepath.Join(t.TempDir(), "missing.mp3"), "", "mp3")}, OutputDir: output,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -338,14 +338,14 @@ func TestCancelExportStopsRunningBatchByRunID(t *testing.T) {
 	second := writeAudioFixture(t, filepath.Join(root, "b.mp3"), "AUDIO two")
 	output := t.TempDir()
 
-	var service *AudioConvertService
-	service = newTestAudioServiceWithEmitter(t, func(progress audioExportProgress) {
+	var service *Service
+	service = newTestAudioServiceWithEmitter(t, func(progress ExportProgress) {
 		if progress.RunID == "batch" && progress.Processed == 1 {
 			service.CancelExport("batch")
 		}
 	})
-	result, err := service.ConvertExport(context.Background(), AudioExportRequest{
-		RunID: "batch", Items: []AudioExportItem{audioItem(first, "", "mp3"), audioItem(second, "", "mp3")},
+	result, err := service.ConvertExport(context.Background(), ExportRequest{
+		RunID: "batch", Items: []ExportItem{audioItem(first, "", "mp3"), audioItem(second, "", "mp3")},
 		OutputDir: output,
 	})
 	if err != nil {
@@ -365,7 +365,7 @@ func TestCancelExportStopsRunningBatchByRunID(t *testing.T) {
 func TestBuildAudioExportLayoutFallsBackWhenRootIsNotAncestor(t *testing.T) {
 	output := t.TempDir()
 	source := writeAudioFixture(t, filepath.Join(t.TempDir(), "song.mp3"), "AUDIO")
-	layout := buildAudioExportLayout([]AudioExportItem{
+	layout := buildAudioExportLayout([]ExportItem{
 		{Path: source, Root: t.TempDir(), Format: "mp3"},
 	}, output, true)
 	if layout.files[0].dir != output || layout.files[0].stem != "song" {

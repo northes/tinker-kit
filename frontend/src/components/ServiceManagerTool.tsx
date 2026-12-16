@@ -1,21 +1,10 @@
-import { mergeServiceInventory } from '../lib/service-inventory';
-import {
-  ArrowsClockwise,
-  CaretDownIcon,
-  Cube,
-  DesktopTower,
-  ListBullets,
-  Queue,
-  Trash,
-  X,
-} from '@phosphor-icons/react';
-import { CancelError, Events } from '@wailsio/runtime';
+import { Events } from '@wailsio/runtime';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { LogFilterHistory } from '../../bindings/tinkerkit/configservice';
 import type {
   DockerContainer,
   LogMonitor,
-  ServiceActionRequest,
   ServiceInventory,
   ServiceLogLine,
   ServiceResourceRef,
@@ -26,33 +15,24 @@ import {
   GetLogMonitors,
   GetServiceInventory,
   GetServiceTargets,
-  PerformServiceAction,
   QueryLogBuffer,
   RemoveLogMonitor,
   SaveServiceTargets,
   StartLogMonitors,
 } from '../../bindings/tinkerkit/servicemanagerservice';
-import { cn } from '@/lib/utils';
-import { formatBackendError } from '../lib/backend-error';
-import { sendSystemNotification } from '../lib/task-notification-feedback';
 import { useWorkspaceTabTitle } from '../app/workspace-tab-title';
-import { isLocalSource, sourceLabel } from '../lib/local-source';
+import { formatBackendError } from '../lib/backend-error';
 import { createLastSourceMemory } from '../lib/last-source';
-import { ConfirmDialog } from './ConfirmDialog';
-import { LogFilterHistory } from '../../bindings/tinkerkit/configservice';
+import { mergeServiceInventory } from '../lib/service-inventory';
 import {
   composeGroupContainers,
   isLogLimitFailure,
-  LOCAL_TARGET,
   monitorResourceKey,
   PICKED_SELECTION,
   pickedMemberKey,
   resourceKey,
   resourceRefsFor,
-  STATUS_GROUPS,
   statusKey,
-  statusVariant,
-  targetLabel,
   targetTabHostName,
   VISIBLE_LOG_LIMIT,
   type LogEvent,
@@ -60,49 +40,20 @@ import {
   type Runtime,
   type Selection,
 } from './service-manager/model';
+import { PickedResourceList } from './service-manager/PickedResourceList';
 import { ResourceList } from './service-manager/ResourceList';
-import { ResourcePanel, RuntimeError } from './service-manager/ResourcePanel';
+import { ResourcePanel } from './service-manager/ResourcePanel';
 import {
-  Reveal,
-  ToolActionButton,
-  ToolEmptyState,
-  ToolHeaderField,
-  ToolLayout,
-  ToolLayoutContent,
-  ToolLayoutToolbar,
-  ToolSearchField,
-  toolHeaderControlClassName,
-  useFocusOnActivate,
-} from './shared';
-import { SSHProfileFormField } from './SSHProfileFormField';
+  ServiceActionDialogs,
+  type PendingUnpick,
+  type PickDialogState,
+} from './service-manager/ServiceActionDialogs';
+import { ServiceTargetDialog } from './service-manager/ServiceTargetDialog';
+import { ServiceToolbar } from './service-manager/ServiceToolbar';
+import { useServiceActions } from './service-manager/useServiceActions';
+import { Reveal, ToolLayout, ToolLayoutContent, useFocusOnActivate } from './shared';
 import { useSSHProfiles } from './SSHProfileManagerDialog';
-import { SourceCombobox } from './SourceCombobox';
-import { TargetHostManagerDialog, upsertManagerItem } from './TargetHostManagerDialog';
-import { Badge } from './ui/badge';
-import { Button } from './ui/button';
-import { Checkbox } from './ui/checkbox';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from './ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from './ui/dropdown-menu';
-import { Input } from './ui/input';
-import { Label } from './ui/label';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable';
-import { ScrollArea } from './ui/scroll-area';
 import { toast } from './ui/toast';
 
 // 本次运行内最近一次选中的目标：新建的容器与服务标签沿用同一个目标，含「本机」。
@@ -150,7 +101,6 @@ export default function ServiceManagerTool({
     return true;
   });
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [busy, setBusy] = useState('');
   const [monitors, setMonitors] = useState<LogMonitor[]>([]);
   const [pickedMembers, setPickedMembers] = useState<PickedMember[]>([]);
   const [view, setView] = useState<'resource' | 'picked'>('resource');
@@ -160,11 +110,7 @@ export default function ServiceManagerTool({
   );
   const [pickedInventories, setPickedInventories] = useState<Record<string, ServiceInventory>>({});
   const [pickedErrors, setPickedErrors] = useState<Record<string, string>>({});
-  const [pendingUnpick, setPendingUnpick] = useState<{
-    members: PickedMember[];
-    name: string;
-    all: boolean;
-  } | null>(null);
+  const [pendingUnpick, setPendingUnpick] = useState<PendingUnpick | null>(null);
   const [unpicking, setUnpicking] = useState(false);
   const [logDraft, setLogDraft] = useState('');
   const [logQuery, setLogQuery] = useState('');
@@ -198,23 +144,9 @@ export default function ServiceManagerTool({
   );
   const [manageOpen, setManageOpen] = useState(false);
   const [savingTargets, setSavingTargets] = useState(false);
-  const [pendingAction, setPendingAction] = useState<{
-    resource: ServiceResourceRef;
-    action: string;
-    targetID: string;
-  } | null>(null);
-  const [updateDialog, setUpdateDialog] = useState<{
-    resource: ServiceResourceRef;
-    targetID: string;
-  } | null>(null);
-  const [pickDialog, setPickDialog] = useState<{
-    resource: ServiceResourceRef;
-    targetID: string;
-    containers: DockerContainer[];
-  } | null>(null);
+  const [pickDialog, setPickDialog] = useState<PickDialogState | null>(null);
   const [pickSelection, setPickSelection] = useState<Set<string>>(new Set());
   const monitorLoadVersion = useRef(0);
-  const actionRequest = useRef<ReturnType<typeof PerformServiceAction> | null>(null);
   const inventoryRequests = useRef(new Map<string, ReturnType<typeof GetServiceInventory>>());
   const inventoryLoadVersion = useRef(0);
   const requestInventory = (id: string) => {
@@ -297,6 +229,28 @@ export default function ServiceManagerTool({
     const items = (await GetLogMonitors('')) ?? [];
     if (version === monitorLoadVersion.current) setMonitors(items);
   };
+
+  const {
+    busy,
+    pendingAction,
+    setPendingAction,
+    updateDialog,
+    setUpdateDialog,
+    act,
+    performAction,
+    confirmPendingAction,
+    cancelAction,
+  } = useServiceActions({
+    targetID,
+    view,
+    taskNotificationMode,
+    loadInventory: load,
+    onPickedInventoryUpdated: (target, updated) => {
+      setPickedInventories((current) => ({ ...current, [target]: updated }));
+      setDetailRefreshVersion((value) => value + 1);
+    },
+    t,
+  });
 
   const selectedTargetID =
     view === 'picked' && selection?.kind !== 'picked'
@@ -526,149 +480,6 @@ export default function ServiceManagerTool({
     ) {
       setSelection(null);
     }
-  };
-  const act = (target: string, resource: ServiceResourceRef, action: string) => {
-    if (action === 'update') {
-      setUpdateDialog({ resource, targetID: target });
-      return;
-    }
-    if (action === 'delete' || action.startsWith('disable')) {
-      setPendingAction({ resource, action, targetID: target });
-      return;
-    }
-    void performAction(target, resource, action);
-  };
-  const confirmPendingAction = async () => {
-    const pending = pendingAction;
-    if (!pending) return;
-    await performAction(pending.targetID, pending.resource, pending.action);
-    setPendingAction(null);
-  };
-  const performAction = async (target: string, resource: ServiceResourceRef, action: string) => {
-    const key = `${target}|${resourceKey(resource)}:${action}`;
-    const actionLabel = t(
-      `serviceManagerTool.actions.${action.startsWith('update-') ? 'update' : action}`,
-    );
-    const resourceLabel = resource.name || resource.id;
-    setBusy(key);
-    const request = PerformServiceAction({
-      targetID: target,
-      resource,
-      action,
-    } as ServiceActionRequest);
-    actionRequest.current = request;
-    const notifyRestart = (
-      outcome: 'succeeded' | 'failed' | 'partial',
-      detail?: string,
-      totals?: { successTotal: number; failedTotal: number },
-    ) => {
-      if (action !== 'restart') return;
-      const title = t(
-        outcome === 'succeeded'
-          ? 'serviceManagerTool.notificationSucceeded'
-          : outcome === 'partial'
-            ? 'serviceManagerTool.notificationPartial'
-            : 'serviceManagerTool.notificationFailed',
-      );
-      const trimmed = detail?.trim();
-      const body =
-        outcome === 'partial' && totals
-          ? t('serviceManagerTool.notificationPartialBody', {
-              resource: resourceLabel,
-              successTotal: totals.successTotal,
-              failedTotal: totals.failedTotal,
-            })
-          : trimmed
-            ? t('serviceManagerTool.notificationDetailBody', {
-                resource: resourceLabel,
-                detail: trimmed,
-              })
-            : t('serviceManagerTool.notificationBody', { resource: resourceLabel });
-      sendSystemNotification({
-        mode: taskNotificationMode,
-        id: `service-restart:${target}:${resource.id}:${Date.now()}`,
-        title,
-        body,
-      });
-    };
-    try {
-      const result = await request;
-      const failed = result.failed ?? [];
-      const succeeded = result.succeeded ?? [];
-      if (failed.length) {
-        const partial = succeeded.length > 0;
-        const detail = failed.map((item) => formatBackendError(item.error)).join('；');
-        toast.add({
-          title: partial
-            ? t('serviceManagerTool.actionPartialFailed', {
-                action: actionLabel,
-                resource: resourceLabel,
-                successTotal: succeeded.length,
-                failedTotal: failed.length,
-              })
-            : t('serviceManagerTool.actionFailed', {
-                action: actionLabel,
-                resource: resourceLabel,
-              }),
-          description: detail,
-          type: partial ? 'warning' : 'error',
-        });
-        notifyRestart(
-          partial ? 'partial' : 'failed',
-          detail,
-          partial ? { successTotal: succeeded.length, failedTotal: failed.length } : undefined,
-        );
-      } else {
-        toast.add({
-          title: t('serviceManagerTool.actionSucceeded', {
-            action: actionLabel,
-            resource: resourceLabel,
-          }),
-          type: 'success',
-        });
-        notifyRestart('succeeded');
-      }
-      if (target === targetID) await load(target, view !== 'picked');
-      if (view === 'picked') {
-        const updated = await GetServiceInventory(target);
-        setPickedInventories((current) => ({ ...current, [target]: updated }));
-        setDetailRefreshVersion((value) => value + 1);
-      }
-    } catch (error) {
-      if (error instanceof CancelError) {
-        toast.add({
-          title: t('serviceManagerTool.actionCanceled'),
-          description: t('serviceManagerTool.actionCanceledHint', { resource: resourceLabel }),
-          type: 'info',
-        });
-        if (target === targetID) await load(target, view !== 'picked');
-        if (view === 'picked') {
-          const updated = await GetServiceInventory(target);
-          setPickedInventories((current) => ({ ...current, [target]: updated }));
-          setDetailRefreshVersion((value) => value + 1);
-        }
-        return;
-      }
-      const detail = formatBackendError(error);
-      toast.add({
-        title: t('serviceManagerTool.actionFailed', {
-          action: actionLabel,
-          resource: resourceLabel,
-        }),
-        description: detail,
-        type: 'error',
-      });
-      notifyRestart('failed', detail);
-    } finally {
-      if (actionRequest.current === request) actionRequest.current = null;
-      setBusy('');
-    }
-  };
-  const cancelAction = () => {
-    const request = actionRequest.current;
-    if (!request) return;
-    actionRequest.current = null;
-    void request.cancel();
   };
   const startMonitors = async (
     target: string,
@@ -925,180 +736,61 @@ export default function ServiceManagerTool({
     });
   };
   const clearStatusFilter = () => setStatusFilter(new Set());
+  const refreshActiveView = () => {
+    void (
+      view === 'picked'
+        ? Promise.allSettled(
+            pickedTargetIDs.map(async (id) => {
+              try {
+                const next = await GetServiceInventory(id);
+                setPickedInventories((current) => ({ ...current, [id]: next }));
+                setPickedErrors((current) => {
+                  const nextErrors = { ...current };
+                  delete nextErrors[id];
+                  return nextErrors;
+                });
+              } catch (error) {
+                setPickedErrors((current) => ({
+                  ...current,
+                  [id]: formatBackendError(error),
+                }));
+              }
+            }),
+          )
+        : load(targetID, true)
+    ).then(() => {
+      if (view === 'picked') setDetailRefreshVersion((value) => value + 1);
+    });
+  };
 
   return (
     <Reveal active={active} fill>
       <ToolLayout>
-        <ToolLayoutToolbar
-          left={
-            <>
-              <ToolHeaderField
-                label={t('serviceManagerTool.target')}
-                labelId={targetLabelId}
-                className="max-[700px]:w-full"
-              >
-                <SourceCombobox
-                  label={t('serviceManagerTool.target')}
-                  labelId={targetLabelId}
-                  className={toolHeaderControlClassName}
-                  disabled={view === 'picked'}
-                  items={targets.map((item) => ({
-                    value: item.id,
-                    label: targetLabel(item, t),
-                  }))}
-                  value={targetID}
-                  onValueChange={selectTarget}
-                  manage={{ label: t('serviceManagerTool.manageTargets'), onClick: openManage }}
-                />
-                {selectedTargetMissing ? (
-                  <Badge variant="destructive">{t('serviceManagerTool.sshProfileMissing')}</Badge>
-                ) : null}
-              </ToolHeaderField>
-              <ToolHeaderField
-                label={t('serviceManagerTool.status')}
-                labelId={statusLabelId}
-                className="max-[700px]:w-full"
-              >
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        variant="outline"
-                        aria-labelledby={statusLabelId}
-                        className={`${toolHeaderControlClassName} justify-between font-normal`}
-                      />
-                    }
-                  >
-                    <span className="min-w-0 flex-1 truncate text-left">
-                      {statusFilter.size === 0
-                        ? t('serviceManagerTool.statusAll')
-                        : t('serviceManagerTool.statusSelected', { count: statusFilter.size })}
-                    </span>
-                    <CaretDownIcon
-                      className="pointer-events-none size-4 text-muted-foreground"
-                      data-icon="inline-end"
-                      aria-hidden="true"
-                    />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="start"
-                    className="no-scrollbar max-h-80 w-56 overflow-y-auto"
-                  >
-                    {STATUS_GROUPS.map((group) => (
-                      <DropdownMenuGroup key={group.runtime}>
-                        <DropdownMenuLabel>
-                          {t(`serviceManagerTool.runtimes.${group.runtime}`)}
-                        </DropdownMenuLabel>
-                        {group.statuses.map((status) => (
-                          <DropdownMenuCheckboxItem
-                            key={statusKey(group.runtime, status)}
-                            checked={statusFilter.has(statusKey(group.runtime, status))}
-                            closeOnClick={false}
-                            onCheckedChange={(checked) =>
-                              toggleStatus(group.runtime, status, checked === true)
-                            }
-                          >
-                            {status}
-                          </DropdownMenuCheckboxItem>
-                        ))}
-                      </DropdownMenuGroup>
-                    ))}
-                    {statusFilter.size > 0 ? (
-                      <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem onClick={clearStatusFilter}>
-                          {t('serviceManagerTool.clearStatusFilter')}
-                        </DropdownMenuItem>
-                      </>
-                    ) : null}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </ToolHeaderField>
-              <ToolSearchField
-                id="service-manager-search"
-                label={t('serviceManagerTool.search')}
-                value={searchDraft}
-                onValueChange={setSearchDraft}
-                onSubmit={(value) => setSearch(value.toLowerCase())}
-                placeholder={t('serviceManagerTool.searchPlaceholder')}
-                className={toolHeaderControlClassName}
-                inputRef={searchRef}
-              />
-            </>
-          }
-          right={
-            <div className="flex items-center gap-2">
-              <ToolActionButton
-                variant="secondary"
-                active={view === 'resource'}
-                icon={ListBullets}
-                label={t('serviceManagerTool.hosts')}
-                onPress={showResources}
-              />
-              <ToolActionButton
-                variant="secondary"
-                active={view === 'picked'}
-                icon={Queue}
-                label={t('serviceManagerTool.picked')}
-                onPress={openPicked}
-              >
-                <Badge variant={pickedMembers.length > 0 ? 'success' : 'secondary'}>
-                  {pickedMembers.length}
-                </Badge>
-              </ToolActionButton>
-              {loading ? (
-                <ToolActionButton
-                  variant="secondary"
-                  solid
-                  icon={X}
-                  label={t('common.cancel')}
-                  onPress={cancelLoad}
-                />
-              ) : (
-                <ToolActionButton
-                  variant="secondary"
-                  solid
-                  label={t('serviceManagerTool.refresh')}
-                  leading={<ArrowsClockwise className="size-3.5" weight="regular" aria-hidden />}
-                  onPress={() =>
-                    void (
-                      view === 'picked'
-                        ? Promise.allSettled(
-                            pickedTargetIDs.map(async (id) => {
-                              try {
-                                const next = await GetServiceInventory(id);
-                                setPickedInventories((current) => ({ ...current, [id]: next }));
-                                setPickedErrors((current) => {
-                                  const nextErrors = { ...current };
-                                  delete nextErrors[id];
-                                  return nextErrors;
-                                });
-                              } catch (error) {
-                                setPickedErrors((current) => ({
-                                  ...current,
-                                  [id]: formatBackendError(error),
-                                }));
-                              }
-                            }),
-                          )
-                        : load(targetID, true)
-                    ).then(() => {
-                      if (view === 'picked') setDetailRefreshVersion((value) => value + 1);
-                    })
-                  }
-                />
-              )}
-              {busy && !loading ? (
-                <ToolActionButton
-                  variant="secondary"
-                  solid
-                  icon={X}
-                  label={t('common.cancel')}
-                  onPress={cancelAction}
-                />
-              ) : null}
-            </div>
-          }
+        <ServiceToolbar
+          targetLabelId={targetLabelId}
+          statusLabelId={statusLabelId}
+          targets={targets}
+          targetID={targetID}
+          onSelectTarget={selectTarget}
+          onOpenManage={openManage}
+          selectedTargetMissing={selectedTargetMissing}
+          view={view}
+          statusFilter={statusFilter}
+          onToggleStatus={toggleStatus}
+          onClearStatusFilter={clearStatusFilter}
+          searchDraft={searchDraft}
+          onSearchDraftChange={setSearchDraft}
+          onSearchSubmit={(value) => setSearch(value.toLowerCase())}
+          searchRef={searchRef}
+          pickedCount={pickedMembers.length}
+          onShowResources={showResources}
+          onOpenPicked={openPicked}
+          loading={loading}
+          onCancelLoad={cancelLoad}
+          onRefresh={refreshActiveView}
+          busy={busy}
+          onCancelAction={cancelAction}
+          t={t}
         />
         <ToolLayoutContent className="relative min-h-0 border-t">
           <ResizablePanelGroup orientation={panelOrientation} className="min-h-0 min-w-0">
@@ -1111,124 +803,29 @@ export default function ServiceManagerTool({
               className="min-h-0 min-w-0"
             >
               {view === 'picked' ? (
-                <div className="flex h-full min-h-0 flex-col">
-                  <div
-                    className={`flex h-10 flex-none items-center justify-between gap-2 border-b px-3 hover:bg-muted/50 ${selection?.kind === 'picked' ? 'bg-muted' : ''}`}
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={selection?.kind === 'picked'}
-                      className="-ml-3 flex h-10 min-w-0 flex-1 items-center gap-2 px-3 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={() => setSelection(PICKED_SELECTION)}
-                    >
-                      <Queue className="size-4 flex-none text-muted-foreground" weight="regular" />
-                      <span className="font-medium">{t('serviceManagerTool.picked')}</span>
-                      <span className="truncate text-[10px] text-muted-foreground">
-                        {t('serviceManagerTool.pickedCount', {
-                          total: pickedMembers.length,
-                        })}
-                      </span>
-                    </button>
-                    {pickedMembers.length ? (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        className="flex-none text-muted-foreground hover:text-destructive"
-                        aria-label={t('serviceManagerTool.unpickAll')}
-                        title={t('serviceManagerTool.unpickAll')}
-                        onClick={() => {
-                          setPendingUnpick({
-                            members: [...pickedMembers],
-                            name: '',
-                            all: true,
-                          });
-                        }}
-                      >
-                        <Trash weight="regular" />
-                      </Button>
-                    ) : null}
-                  </div>
-                  <ScrollArea className="min-h-0 flex-1">
-                    {pickedMembers.length ? (
-                      pickedTargetIDs.map((hostID) => (
-                        <div key={hostID}>
-                          <button
-                            type="button"
-                            aria-pressed={
-                              selection?.kind === 'host' && selection.targetID === hostID
-                            }
-                            className={`flex h-9 w-full min-w-0 items-center gap-2 border-b px-3 text-left text-xs font-medium hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selection?.kind === 'host' && selection.targetID === hostID ? 'bg-muted text-foreground' : 'text-foreground'}`}
-                            onClick={() => {
-                              const host = targets.find((item) => item.id === hostID);
-                              setSelection({
-                                targetID: hostID,
-                                resource: {
-                                  runtime: 'host',
-                                  id: hostID,
-                                  name: host
-                                    ? targetLabel(host, t)
-                                    : t('serviceManagerTool.targetUnavailable'),
-                                },
-                                kind: 'host',
-                              });
-                            }}
-                          >
-                            <DesktopTower
-                              className="size-4 flex-none text-muted-foreground"
-                              weight="regular"
-                            />
-                            <span className="truncate">
-                              {targets.find((item) => item.id === hostID)
-                                ? targetLabel(
-                                    targets.find((item) => item.id === hostID)!,
-                                    t,
-                                  )
-                                : t('serviceManagerTool.targetUnavailable')}
-                            </span>
-                          </button>
-                          {pickedErrors[hostID] ? (
-                            <RuntimeError
-                              name={t('serviceManagerTool.target')}
-                              error={pickedErrors[hostID]}
-                            />
-                          ) : null}
-                          <ResourceList
-                            targetID={hostID}
-                            inventory={pickedInventories[hostID] ?? null}
-                            pickedResources={pickedMembers
-                              .filter((member) => member.targetID === hostID)
-                              .map((member) => member.resource)}
-                            allowed={
-                              new Set(
-                                pickedMembers
-                                  .filter((member) => member.targetID === hostID)
-                                  .map((member) => resourceKey(member.resource)),
-                              )
-                            }
-                            embedded
-                            statuses={statusFilter}
-                            search={search}
-                            selection={selection}
-                            onSelect={(next) => {
-                              setSelection(next);
-                            }}
-                            pickedKeys={pickedMemberKeys}
-                            onAction={act}
-                            onPickChange={changePick}
-                            busy={busy}
-                            t={t}
-                          />
-                        </div>
-                      ))
-                    ) : (
-                      <ToolEmptyState
-                        className="h-full"
-                        icon={Cube}
-                        title={t('serviceManagerTool.pickedEmpty')}
-                      />
-                    )}
-                  </ScrollArea>
-                </div>
+                <PickedResourceList
+                  pickedMembers={pickedMembers}
+                  pickedTargetIDs={pickedTargetIDs}
+                  pickedMemberKeys={pickedMemberKeys}
+                  pickedInventories={pickedInventories}
+                  pickedErrors={pickedErrors}
+                  targets={targets}
+                  statusFilter={statusFilter}
+                  search={search}
+                  selection={selection}
+                  onSelect={(next) => setSelection(next)}
+                  onAction={act}
+                  onPickChange={changePick}
+                  onUnpickAll={() => {
+                    setPendingUnpick({
+                      members: [...pickedMembers],
+                      name: '',
+                      all: true,
+                    });
+                  }}
+                  busy={busy}
+                  t={t}
+                />
               ) : (
                 <ResourceList
                   targetID={targetID}
@@ -1321,30 +918,14 @@ export default function ServiceManagerTool({
           </ResizablePanelGroup>
         </ToolLayoutContent>
       </ToolLayout>
-      <TargetHostManagerDialog<ServiceTarget, ServiceTarget>
+      <ServiceTargetDialog
         open={manageOpen}
         onOpenChange={setManageOpen}
-        items={targets.length ? targets : [LOCAL_TARGET]}
-        itemKey={(item) => item.id}
-        itemName={(item) => sourceLabel(item, t('serviceManagerTool.localTarget'))}
-        activeKey={targetID}
-        itemDisabled={isLocalSource}
-        createDraft={() =>
-          ({ id: '', name: '', kind: 'ssh', sshProfileID: profiles[0]?.id ?? '' }) as ServiceTarget
-        }
-        toDraft={(item) => ({ ...item })}
-        commitDraft={(draft, previous) => {
-          const profile = profiles.find((item) => item.id === draft.sshProfileID);
-          if (!profile) return t('serviceManagerTool.sshProfileRequired');
-          const next = {
-            id: `ssh:${profile.id}`,
-            name: draft.name.trim() || profile.name,
-            kind: 'ssh',
-            sshProfileID: profile.id,
-          } as ServiceTarget;
-          return upsertManagerItem(previous, next, (item) => item.id, draft.id || undefined);
-        }}
-        saveItems={async (nextTargets) => {
+        targets={targets}
+        activeTargetID={targetID}
+        profiles={profiles}
+        saving={savingTargets}
+        onSave={async (nextTargets) => {
           setSavingTargets(true);
           try {
             await SaveServiceTargets(nextTargets);
@@ -1353,203 +934,27 @@ export default function ServiceManagerTool({
             setSavingTargets(false);
           }
         }}
-        saving={savingTargets}
-        renderMeta={(item) =>
-          item.id === 'local' || item.kind === 'local' ? (
-            <span>{t('serviceManagerTool.localTarget')}</span>
-          ) : (
-            <>
-              <span>{t('serviceManagerTool.targetKindSsh')}</span>
-              {!profiles.some((profile) => profile.id === item.sshProfileID) ? (
-                <Badge variant="destructive">{t('serviceManagerTool.sshProfileMissing')}</Badge>
-              ) : null}
-            </>
-          )
-        }
-        renderForm={({ draft, setDraft }) => (
-          <>
-            <div className="grid gap-1.5">
-              <Label>{t('serviceManagerTool.targetName')}</Label>
-              <Input
-                value={draft.name}
-                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label>{t('serviceManagerTool.targetSSHProfile')}</Label>
-              <SSHProfileFormField
-                value={draft.sshProfileID ?? ''}
-                onSelect={(profile) =>
-                  setDraft({
-                    ...draft,
-                    sshProfileID: profile?.id ?? '',
-                    name: draft.name.trim() || profile?.name || draft.name,
-                  })
-                }
-                placeholder={t('serviceManagerTool.selectSSHProfile')}
-              />
-            </div>
-          </>
-        )}
-        strings={{
-          title: t('serviceManagerTool.manageTargetsTitle'),
-          edit: t('serviceManagerTool.editTarget'),
-          remove: t('serviceManagerTool.removeTarget'),
-          dragItem: (name) => t('sidebar.dragTool', { name }),
-          empty: t('serviceManagerTool.targetHostsEmpty'),
-          emptyHint: t('serviceManagerTool.targetHostsEmptyHint'),
-          save: t('common.save'),
-          back: t('common.cancel'),
-          discardTitle: t('serviceManagerTool.discardTargetsTitle'),
-          discardDescription: t('serviceManagerTool.discardTargetsDescription'),
-          discardConfirm: t('serviceManagerTool.discardTargetsConfirm'),
-          removeTitle: t('serviceManagerTool.removeTargetTitle'),
-          removeDescription: (name) => t('serviceManagerTool.removeTargetBody', { name }),
-          formTitle: (editing) =>
-            editing ? t('serviceManagerTool.editTarget') : t('serviceManagerTool.addTarget'),
-        }}
+        t={t}
       />
-      <ConfirmDialog
-        open={pendingAction !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingAction(null);
-        }}
-        title={pendingAction ? t(`serviceManagerTool.actions.${pendingAction.action}`) : ''}
-        description={
-          pendingAction
-            ? t('serviceManagerTool.confirmAction', {
-                action: t(`serviceManagerTool.actions.${pendingAction.action}`),
-                name: pendingAction.resource.name || pendingAction.resource.id,
-              })
-            : ''
-        }
-        confirmLabel={pendingAction ? t(`serviceManagerTool.actions.${pendingAction.action}`) : ''}
-        destructive
-        busy={
-          pendingAction !== null &&
-          busy ===
-            `${pendingAction.targetID}|${resourceKey(pendingAction.resource)}:${pendingAction.action}`
-        }
-        onConfirm={() => void confirmPendingAction()}
+      <ServiceActionDialogs
+        pendingAction={pendingAction}
+        onClosePendingAction={() => setPendingAction(null)}
+        onConfirmPendingAction={() => void confirmPendingAction()}
+        busy={busy}
+        pendingUnpick={pendingUnpick}
+        onClosePendingUnpick={() => setPendingUnpick(null)}
+        onConfirmUnpick={() => void confirmUnpick()}
+        unpicking={unpicking}
+        updateDialog={updateDialog}
+        onCloseUpdateDialog={() => setUpdateDialog(null)}
+        onPerformUpdate={(target, resource, action) => void performAction(target, resource, action)}
+        pickDialog={pickDialog}
+        onClosePickDialog={() => setPickDialog(null)}
+        pickSelection={pickSelection}
+        onTogglePickContainer={togglePickContainer}
+        onConfirmPickSelection={confirmPickSelection}
+        t={t}
       />
-      <ConfirmDialog
-        open={pendingUnpick !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingUnpick(null);
-        }}
-        title={t(
-          pendingUnpick?.all
-            ? 'serviceManagerTool.unpickAllTitle'
-            : 'serviceManagerTool.unpickTitle',
-        )}
-        description={
-          pendingUnpick?.all
-            ? t('serviceManagerTool.unpickAllConfirm', {
-                total: pendingUnpick.members.length,
-              })
-            : t('serviceManagerTool.unpickConfirm', {
-                name: pendingUnpick?.name ?? '',
-              })
-        }
-        confirmLabel={t(
-          pendingUnpick?.all ? 'serviceManagerTool.unpickAll' : 'serviceManagerTool.unpick',
-        )}
-        destructive
-        busy={unpicking}
-        onConfirm={() => void confirmUnpick()}
-      />
-      <Dialog open={updateDialog !== null} onOpenChange={(open) => !open && setUpdateDialog(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t('serviceManagerTool.updateTitle')}</DialogTitle>
-            <DialogDescription>
-              {t('serviceManagerTool.updateDescription', {
-                name: updateDialog?.resource.name || updateDialog?.resource.id || '',
-              })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setUpdateDialog(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy !== ''}
-              onClick={() => {
-                const pending = updateDialog;
-                setUpdateDialog(null);
-                if (pending) void performAction(pending.targetID, pending.resource, 'update-pull');
-              }}
-            >
-              {t('serviceManagerTool.pullOnly')}
-            </Button>
-            <Button
-              disabled={busy !== ''}
-              onClick={() => {
-                const pending = updateDialog;
-                setUpdateDialog(null);
-                if (pending) void performAction(pending.targetID, pending.resource, 'update-start');
-              }}
-            >
-              {t('serviceManagerTool.pullAndStart')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={pickDialog !== null}
-        onOpenChange={(open) => {
-          if (!open) setPickDialog(null);
-        }}
-      >
-        <DialogContent className="flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col sm:max-w-md">
-          <DialogHeader className="flex-none">
-            <DialogTitle>{t('serviceManagerTool.pickSelectTitle')}</DialogTitle>
-            <DialogDescription>
-              {pickDialog
-                ? t('serviceManagerTool.pickSelectDesc', {
-                    name: pickDialog.resource.name || pickDialog.resource.id,
-                  })
-                : ''}
-            </DialogDescription>
-          </DialogHeader>
-          <ScrollArea
-            className="min-h-0 flex-1 overscroll-contain [padding-inline-end:var(--overlay-scrollbar-size)]"
-            edgeOverlay
-          >
-            <div>
-              {(pickDialog?.containers ?? []).map((container, index) => (
-                <Label
-                  key={container.id}
-                  htmlFor={`pick-container-${container.id}`}
-                  className={cn(
-                    'cursor-pointer gap-2 rounded-md px-3 py-2 font-normal hover:bg-accent',
-                    index % 2 === 1 && 'bg-muted/30',
-                  )}
-                >
-                  <Checkbox
-                    id={`pick-container-${container.id}`}
-                    checked={pickSelection.has(container.id)}
-                    onCheckedChange={(checked) =>
-                      togglePickContainer(container.id, checked === true)
-                    }
-                  />
-                  <span className="min-w-0 flex-1 truncate">{container.name || container.id}</span>
-                  <Badge variant={statusVariant(container.status)}>{container.status || '—'}</Badge>
-                </Label>
-              ))}
-            </div>
-          </ScrollArea>
-          <DialogFooter className="flex-none">
-            <Button variant="outline" onClick={() => setPickDialog(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button disabled={pickSelection.size === 0} onClick={() => confirmPickSelection()}>
-              {t('serviceManagerTool.pick')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </Reveal>
   );
 }

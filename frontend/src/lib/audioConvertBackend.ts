@@ -11,8 +11,10 @@ import {
   ReleasePreviews,
 } from '../../bindings/tinkerkit/audioconvertservice';
 import type {
-  AudioExportFailure,
-  AudioExportItemResult,
+  ExportFailure as AudioExportFailure,
+  ExportItemResult as AudioExportItemResult,
+} from '../../bindings/tinkerkit/internal/audioconvert/models';
+import type {
   AudioExportResult,
   AudioSourceFile,
 } from '../../bindings/tinkerkit/models';

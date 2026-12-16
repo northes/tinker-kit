@@ -1,4 +1,4 @@
-package main
+package audioconvert
 
 import (
 	"context"
@@ -38,9 +38,9 @@ func (r *audioCommandRecorder) snapshot() [][]string {
 	return slices.Clone(r.calls)
 }
 
-func newRecordingAudioService(t *testing.T, recorder *audioCommandRecorder) *AudioConvertService {
+func newRecordingAudioService(t *testing.T, recorder *audioCommandRecorder) *Service {
 	t.Helper()
-	service := NewAudioConvertService()
+	service := NewService(Options{})
 	service.lookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
 	service.command = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		recorder.record(name, args)
@@ -54,13 +54,13 @@ func newRecordingAudioService(t *testing.T, recorder *audioCommandRecorder) *Aud
 
 func previewTokenFromURL(t *testing.T, url string) string {
 	t.Helper()
-	if !strings.HasPrefix(url, audioPreviewURLPrefix) {
-		t.Fatalf("url %q missing prefix %q", url, audioPreviewURLPrefix)
+	if !strings.HasPrefix(url, PreviewURLPrefix) {
+		t.Fatalf("url %q missing prefix %q", url, PreviewURLPrefix)
 	}
-	return strings.TrimPrefix(url, audioPreviewURLPrefix)
+	return strings.TrimPrefix(url, PreviewURLPrefix)
 }
 
-func previewFilePath(service *AudioConvertService, token string) (string, bool) {
+func previewFilePath(service *Service, token string) (string, bool) {
 	service.previewMu.Lock()
 	defer service.previewMu.Unlock()
 	path, ok := service.previewTokens[token]
@@ -68,7 +68,7 @@ func previewFilePath(service *AudioConvertService, token string) (string, bool) 
 }
 
 func TestChooseDirectoryCancelReturnsEmpty(t *testing.T) {
-	service := NewAudioConvertService()
+	service := NewService(Options{})
 	service.pickDirectory = func() (string, error) { return "", nil }
 	directory, err := service.ChooseDirectory(context.Background())
 	if err != nil {
@@ -80,7 +80,7 @@ func TestChooseDirectoryCancelReturnsEmpty(t *testing.T) {
 }
 
 func TestChooseDirectoryReturnsPickedPath(t *testing.T) {
-	service := NewAudioConvertService()
+	service := NewService(Options{})
 	service.pickDirectory = func() (string, error) { return "/tmp/music", nil }
 	directory, err := service.ChooseDirectory(context.Background())
 	if err != nil {
@@ -92,16 +92,16 @@ func TestChooseDirectoryReturnsPickedPath(t *testing.T) {
 }
 
 func TestChooseDirectoryWrapsFailure(t *testing.T) {
-	service := NewAudioConvertService()
+	service := NewService(Options{})
 	service.pickDirectory = func() (string, error) { return "", errors.New("boom") }
 	_, err := service.ChooseDirectory(context.Background())
-	if key := localizedErrorKey(err); key != "errors.audio.folderPickFailed" {
+	if key := LocalizedErrorKey(err); key != "errors.audio.folderPickFailed" {
 		t.Fatalf("error = %v (key %q)", err, key)
 	}
 }
 
 func TestChooseDirectoryHonorsCanceledContext(t *testing.T) {
-	service := NewAudioConvertService()
+	service := NewService(Options{})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := service.ChooseDirectory(ctx); !errors.Is(err, context.Canceled) {
@@ -111,15 +111,15 @@ func TestChooseDirectoryHonorsCanceledContext(t *testing.T) {
 
 func TestPreparePreviewSourceServesOriginal(t *testing.T) {
 	fixture := writeAudioFixture(t, filepath.Join(t.TempDir(), "song.mp3"), "AUDIO source")
-	service := NewAudioConvertService()
+	service := NewService(Options{})
 	// 源模式不需要 ffmpeg/ffprobe。
 	service.lookPath = func(string) (string, error) { return "", errors.New("missing") }
 
-	preview, err := service.PreparePreview(context.Background(), AudioPreviewRequest{Path: fixture, Mode: "source"})
+	preview, err := service.PreparePreview(context.Background(), PreviewRequest{Path: fixture, Mode: "source"})
 	if err != nil {
 		t.Fatalf("error = %v", err)
 	}
-	if !strings.HasPrefix(preview.URL, audioPreviewURLPrefix) {
+	if !strings.HasPrefix(preview.URL, PreviewURLPrefix) {
 		t.Fatalf("url = %q", preview.URL)
 	}
 	if preview.Cached {
@@ -129,7 +129,7 @@ func TestPreparePreviewSourceServesOriginal(t *testing.T) {
 		t.Fatalf("url leaks the original path: %q", preview.URL)
 	}
 
-	again, err := service.PreparePreview(context.Background(), AudioPreviewRequest{Path: fixture, Mode: "source"})
+	again, err := service.PreparePreview(context.Background(), PreviewRequest{Path: fixture, Mode: "source"})
 	if err != nil {
 		t.Fatalf("error = %v", err)
 	}
@@ -138,7 +138,7 @@ func TestPreparePreviewSourceServesOriginal(t *testing.T) {
 	}
 
 	recorder := httptest.NewRecorder()
-	service.serveAudioPreview(recorder, httptest.NewRequest(http.MethodGet, preview.URL, nil))
+	service.ServePreview(recorder, httptest.NewRequest(http.MethodGet, preview.URL, nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d", recorder.Code)
 	}
@@ -151,20 +151,20 @@ func TestPreparePreviewSourceServesOriginal(t *testing.T) {
 }
 
 func TestPreparePreviewSourceRejectsMissingFile(t *testing.T) {
-	service := NewAudioConvertService()
-	_, err := service.PreparePreview(context.Background(), AudioPreviewRequest{
+	service := NewService(Options{})
+	_, err := service.PreparePreview(context.Background(), PreviewRequest{
 		Path: filepath.Join(t.TempDir(), "missing.mp3"), Mode: "source",
 	})
-	if key := localizedErrorKey(err); key != "errors.audio.inputReadFailed" {
+	if key := LocalizedErrorKey(err); key != "errors.audio.inputReadFailed" {
 		t.Fatalf("error = %v (key %q)", err, key)
 	}
 }
 
 func TestPreparePreviewRejectsInvalidMode(t *testing.T) {
 	fixture := writeAudioFixture(t, filepath.Join(t.TempDir(), "song.mp3"), "AUDIO")
-	service := NewAudioConvertService()
-	_, err := service.PreparePreview(context.Background(), AudioPreviewRequest{Path: fixture, Mode: "stream"})
-	if key := localizedErrorKey(err); key != "errors.audio.previewModeInvalid" {
+	service := NewService(Options{})
+	_, err := service.PreparePreview(context.Background(), PreviewRequest{Path: fixture, Mode: "stream"})
+	if key := LocalizedErrorKey(err); key != "errors.audio.previewModeInvalid" {
 		t.Fatalf("error = %v (key %q)", err, key)
 	}
 }
@@ -173,7 +173,7 @@ func TestPreparePreviewAdjustedCachesByParameters(t *testing.T) {
 	fixture := writeAudioFixture(t, filepath.Join(t.TempDir(), "song.flac"), "AUDIO input")
 	recorder := &audioCommandRecorder{}
 	service := newRecordingAudioService(t, recorder)
-	request := AudioPreviewRequest{
+	request := PreviewRequest{
 		Path: fixture, Mode: "adjusted", Format: "mp3", BitrateKbps: 256, SampleRate: 44100, Channels: 1,
 	}
 
@@ -244,7 +244,7 @@ func TestPreparePreviewAdjustedArgumentsSkipVolume(t *testing.T) {
 	fixture := writeAudioFixture(t, filepath.Join(t.TempDir(), "song.flac"), "AUDIO input")
 	recorder := &audioCommandRecorder{}
 	service := newRecordingAudioService(t, recorder)
-	_, err := service.PreparePreview(context.Background(), AudioPreviewRequest{
+	_, err := service.PreparePreview(context.Background(), PreviewRequest{
 		Path: fixture, Mode: "adjusted", Format: "ogg", BitrateKbps: 128, SampleRate: 48000, Channels: 2,
 	})
 	if err != nil {
@@ -268,7 +268,7 @@ func TestPreparePreviewAdjustedFollowsSourceWhenZero(t *testing.T) {
 	fixture := writeAudioFixture(t, filepath.Join(t.TempDir(), "song.wav"), "AUDIO input")
 	recorder := &audioCommandRecorder{}
 	service := newRecordingAudioService(t, recorder)
-	if _, err := service.PreparePreview(context.Background(), AudioPreviewRequest{
+	if _, err := service.PreparePreview(context.Background(), PreviewRequest{
 		Path: fixture, Mode: "adjusted", Format: "flac",
 	}); err != nil {
 		t.Fatalf("error = %v", err)
@@ -281,11 +281,11 @@ func TestPreparePreviewAdjustedFollowsSourceWhenZero(t *testing.T) {
 
 func TestPreparePreviewAdjustedRejectsInvalidParameters(t *testing.T) {
 	fixture := writeAudioFixture(t, filepath.Join(t.TempDir(), "song.flac"), "AUDIO input")
-	service := NewAudioConvertService()
-	_, err := service.PreparePreview(context.Background(), AudioPreviewRequest{
+	service := NewService(Options{})
+	_, err := service.PreparePreview(context.Background(), PreviewRequest{
 		Path: fixture, Mode: "adjusted", Format: "wav", BitrateKbps: 320,
 	})
-	if key := localizedErrorKey(err); key != "errors.audio.bitrateInvalid" {
+	if key := LocalizedErrorKey(err); key != "errors.audio.bitrateInvalid" {
 		t.Fatalf("error = %v (key %q)", err, key)
 	}
 }
@@ -294,7 +294,7 @@ func TestPreparePreviewAdjustedMergesConcurrentRequests(t *testing.T) {
 	fixture := writeAudioFixture(t, filepath.Join(t.TempDir(), "song.flac"), "AUDIO input")
 	recorder := &audioCommandRecorder{}
 	service := newRecordingAudioService(t, recorder)
-	request := AudioPreviewRequest{
+	request := PreviewRequest{
 		Path: fixture, Mode: "adjusted", Format: "mp3", BitrateKbps: 192,
 	}
 
@@ -302,7 +302,7 @@ func TestPreparePreviewAdjustedMergesConcurrentRequests(t *testing.T) {
 	var (
 		wg      sync.WaitGroup
 		mu      sync.Mutex
-		results []AudioPreview
+		results []Preview
 		errs    []error
 	)
 	wg.Add(callers)
@@ -339,18 +339,18 @@ func TestPreparePreviewRunsWhileExportSlotBusy(t *testing.T) {
 	service.exportSlot <- struct{}{}
 	defer func() { <-service.exportSlot }()
 
-	if _, err := service.PreparePreview(context.Background(), AudioPreviewRequest{
+	if _, err := service.PreparePreview(context.Background(), PreviewRequest{
 		Path: fixture, Mode: "adjusted", Format: "mp3", BitrateKbps: 192,
 	}); err != nil {
 		t.Fatalf("preview must not wait for export: %v", err)
 	}
 }
 
-func TestServeAudioPreviewSupportsRange(t *testing.T) {
+func TestServePreviewSupportsRange(t *testing.T) {
 	fixture := writeAudioFixture(t, filepath.Join(t.TempDir(), "song.flac"), "AUDIO input")
 	recorder := &audioCommandRecorder{}
 	service := newRecordingAudioService(t, recorder)
-	preview, err := service.PreparePreview(context.Background(), AudioPreviewRequest{
+	preview, err := service.PreparePreview(context.Background(), PreviewRequest{
 		Path: fixture, Mode: "adjusted", Format: "mp3", BitrateKbps: 192,
 	})
 	if err != nil {
@@ -360,7 +360,7 @@ func TestServeAudioPreviewSupportsRange(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, preview.URL, nil)
 	request.Header.Set("Range", "bytes=0-3")
 	recorderHTTP := httptest.NewRecorder()
-	service.serveAudioPreview(recorderHTTP, request)
+	service.ServePreview(recorderHTTP, request)
 	if recorderHTTP.Code != http.StatusPartialContent {
 		t.Fatalf("status = %d, want 206", recorderHTTP.Code)
 	}
@@ -372,17 +372,17 @@ func TestServeAudioPreviewSupportsRange(t *testing.T) {
 	}
 }
 
-func TestServeAudioPreviewRejectsUnknownAndTraversalTokens(t *testing.T) {
-	service := NewAudioConvertService()
+func TestServePreviewRejectsUnknownAndTraversalTokens(t *testing.T) {
+	service := NewService(Options{})
 	cases := []string{
-		audioPreviewURLPrefix + "missing",
-		audioPreviewURLPrefix + "..%2F..%2Fetc%2Fpasswd",
-		audioPreviewURLPrefix + "a/b",
+		PreviewURLPrefix + "missing",
+		PreviewURLPrefix + "..%2F..%2Fetc%2Fpasswd",
+		PreviewURLPrefix + "a/b",
 		"/other/token",
 	}
 	for _, target := range cases {
 		recorderHTTP := httptest.NewRecorder()
-		service.serveAudioPreview(recorderHTTP, httptest.NewRequest(http.MethodGet, target, nil))
+		service.ServePreview(recorderHTTP, httptest.NewRequest(http.MethodGet, target, nil))
 		if recorderHTTP.Code != http.StatusNotFound {
 			t.Fatalf("%s status = %d, want 404", target, recorderHTTP.Code)
 		}
@@ -393,10 +393,10 @@ func TestReleasePreviewsCleansTempFiles(t *testing.T) {
 	fixture := writeAudioFixture(t, filepath.Join(t.TempDir(), "song.flac"), "AUDIO input")
 	recorder := &audioCommandRecorder{}
 	service := newRecordingAudioService(t, recorder)
-	if _, err := service.PreparePreview(context.Background(), AudioPreviewRequest{Path: fixture, Mode: "source"}); err != nil {
+	if _, err := service.PreparePreview(context.Background(), PreviewRequest{Path: fixture, Mode: "source"}); err != nil {
 		t.Fatalf("source preview: %v", err)
 	}
-	if _, err := service.PreparePreview(context.Background(), AudioPreviewRequest{
+	if _, err := service.PreparePreview(context.Background(), PreviewRequest{
 		Path: fixture, Mode: "adjusted", Format: "mp3", BitrateKbps: 192,
 	}); err != nil {
 		t.Fatalf("adjusted preview: %v", err)
@@ -426,7 +426,7 @@ func TestReleasePreviewsCleansTempFiles(t *testing.T) {
 	}
 
 	// 释放后仍可重新创建预览目录。
-	if _, err := service.PreparePreview(context.Background(), AudioPreviewRequest{Path: fixture, Mode: "source"}); err != nil {
+	if _, err := service.PreparePreview(context.Background(), PreviewRequest{Path: fixture, Mode: "source"}); err != nil {
 		t.Fatalf("preview after release: %v", err)
 	}
 }

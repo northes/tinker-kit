@@ -1,4 +1,4 @@
-package main
+package audioconvert
 
 import (
 	"encoding/json"
@@ -36,7 +36,7 @@ var audioFormats = map[string]audioFormat{
 
 // validate 逐项校验全部音频的最终参数；任一项非法就整体失败。
 // 返回与 Items 下标对应的格式表，供转换时直接使用。
-func (req *AudioExportRequest) validate() ([]audioFormat, error) {
+func (req *ExportRequest) validate() ([]audioFormat, error) {
 	formats := make([]audioFormat, len(req.Items))
 	for index := range req.Items {
 		format, err := req.Items[index].validate()
@@ -49,7 +49,7 @@ func (req *AudioExportRequest) validate() ([]audioFormat, error) {
 }
 
 // validate 校验单条音频的参数；无损格式必须传 0 比特率，有损格式省略时默认 192 kbps。
-func (item *AudioExportItem) validate() (audioFormat, error) {
+func (item *ExportItem) validate() (audioFormat, error) {
 	format, ok := audioFormats[item.Format]
 	if !ok {
 		return audioFormat{}, userErrorParams("errors.audio.formatUnsupported", map[string]any{"format": item.Format})
@@ -79,7 +79,7 @@ func (item *AudioExportItem) validate() (audioFormat, error) {
 }
 
 // volumePercent 返回生效音量百分比；未指定时按原始音量处理。
-func (item *AudioExportItem) volumePercent() int {
+func (item *ExportItem) volumePercent() int {
 	if item.Volume == nil {
 		return audioVolumeDefault
 	}
@@ -87,13 +87,13 @@ func (item *AudioExportItem) volumePercent() int {
 }
 
 // audioFFmpegArgs 生成导出的 ffmpeg 参数，包含音量滤镜。
-func audioFFmpegArgs(input, output string, item AudioExportItem, format audioFormat) []string {
+func audioFFmpegArgs(input, output string, item ExportItem, format audioFormat) []string {
 	return audioFFmpegArgsWithVolume(input, output, item, format, true)
 }
 
 // audioFFmpegArgsWithVolume 生成转换参数；试听预览传 applyVolume=false，
 // 音量由前端 WebAudio 增益施加，避免每次调音量都要重新转码。
-func audioFFmpegArgsWithVolume(input, output string, item AudioExportItem, format audioFormat, applyVolume bool) []string {
+func audioFFmpegArgsWithVolume(input, output string, item ExportItem, format audioFormat, applyVolume bool) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-xerror", "-n",
 		"-protocol_whitelist", "file", "-i", input, "-map", "0:a:0", "-map_metadata", "0", "-c:a", format.codec,
 	}
@@ -177,7 +177,7 @@ func claimAudioPath(dir, stem, ext string, claim func(string) error) (string, bo
 			return candidate, number > 1, err
 		}
 	}
-	return "", false, &localizedError{Key: "errors.audio.outputNameExhausted"}
+	return "", false, &LocalizedError{Key: "errors.audio.outputNameExhausted"}
 }
 
 // audioStderrDetail 截取 ffmpeg 输出的末尾 500 个字符，保留最有用的失败信息。
@@ -192,7 +192,7 @@ func audioStderrDetail(stderr []byte) string {
 
 func audioConversionError(stderr []byte, err error) error {
 	if detail := audioStderrDetail(stderr); detail != "" {
-		return &localizedError{Key: "errors.audio.convertFailed", Detail: detail, cause: err}
+		return &LocalizedError{Key: "errors.audio.convertFailed", Detail: detail, Cause: err}
 	}
 	return userErrorCause("errors.audio.convertFailed", err)
 }

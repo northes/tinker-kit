@@ -33,9 +33,6 @@ export {
 };
 
 export type {
-    AudioExportFailure,
-    AudioExportItem,
-    AudioExportItemResult,
     AudioExportRequest,
     AudioExportResult,
     AudioPreview,

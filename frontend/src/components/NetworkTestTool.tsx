@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CancelError, Events } from '@wailsio/runtime';
-import { ArrowClockwise, Code, GearSix, Network, Stop } from '@phosphor-icons/react';
+import { ArrowClockwise, Code, GearSix, Stop } from '@phosphor-icons/react';
 import type {
   NetworkInterface,
+  NetworkTestRequest,
   NetworkTestSettings,
   NetworkTestSource,
-  NetworkTestRequest,
-  NetworkTestResult,
-  NetworkTestStage as BackendNetworkTestStage,
 } from '../../bindings/tinkerkit/models';
 import {
   CancelNetworkTest,
@@ -25,20 +23,18 @@ import { formatBackendError } from '../lib/backend-error';
 import { selectAllOnFocus } from '../lib/select-all-on-focus';
 import { sendSystemNotification } from '../lib/task-notification-feedback';
 import { useWorkspaceTabTitle } from '../app/workspace-tab-title';
-import { isLocalSource, sourceLabel } from '../lib/local-source';
-import { createLastSourceMemory, resolveLastSource } from '../lib/last-source';
+import { isLocalSource } from '../lib/local-source';
+import { resolveLastSource } from '../lib/last-source';
+import { automaticTarget, detectTargetProtocol } from '../lib/network-target';
+import { parseCurlCommand, CurlCommandParseError } from '../lib/curl-command';
 import {
-  automaticTarget,
-  detectTargetProtocol,
-  type NetworkTestProtocol,
-} from '../lib/network-target';
-import { Button } from './ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
-import { ScrollArea } from './ui/scroll-area';
+  selectedUserAgent,
+  userAgentSelectionFor,
+  USER_AGENT_DEFAULT_SELECTION as USER_AGENT_DEFAULT,
+} from '../lib/network-test-user-agent';
 import {
   Reveal,
   ToolActionBar,
-  ToolEmptyState,
   ToolHeaderField,
   ToolIconButton,
   ToolLayout,
@@ -49,15 +45,9 @@ import {
   useFocusOnActivate,
 } from './shared';
 import { Input } from './ui/input';
-import { Switch } from './ui/switch';
 import { toast } from './ui/toast';
-import { Textarea } from './ui/textarea';
-import { Badge } from './ui/badge';
 import { SourceCombobox } from './SourceCombobox';
-import { TargetHostManagerDialog, upsertManagerItem } from './TargetHostManagerDialog';
-import { SSHProfileFormField } from './SSHProfileFormField';
 import { useSSHProfiles } from './SSHProfileManagerDialog';
-import { parseCurlCommand, CurlCommandParseError } from '../lib/curl-command';
 import {
   Select,
   SelectContent,
@@ -66,216 +56,27 @@ import {
   SelectTrigger,
   SelectValue,
 } from './ui/select';
+import { NetworkTestAdvancedDialog } from './network-test/NetworkTestAdvancedDialog';
+import { NetworkTestRequestDialog } from './network-test/NetworkTestRequestDialog';
+import { NetworkTestSourceDialog } from './network-test/NetworkTestSourceDialog';
+import { NetworkTestTimeline } from './network-test/NetworkTestTimeline';
 import {
-  presetUserAgent,
-  selectedUserAgent,
-  userAgentPresets,
-  userAgentSelectionFor,
-  USER_AGENT_CUSTOM_SELECTION as USER_AGENT_CUSTOM,
-  USER_AGENT_DEFAULT_SELECTION as USER_AGENT_DEFAULT,
-} from '../lib/network-test-user-agent';
-
-type Protocol = NetworkTestProtocol;
-type ProtocolSelection = Protocol | 'auto';
-type ProxyType = '' | 'http' | 'socks5' | 'system';
-type DNSMode = 'system' | 'custom' | 'proxy';
-type NetworkTestStage = BackendNetworkTestStage;
-type NetworkTestUpdate = { runID: string; stage: NetworkTestStage };
-type DisplayResult = Omit<NetworkTestResult, 'stages'> & { stages: NetworkTestStage[] };
-type NetworkTestOptions = Omit<NetworkTestSettings, 'timeoutSeconds' | 'maxRedirects'> & {
-  timeoutSeconds: string;
-  maxRedirects: string;
-};
-const defaultNetworkTestSettings: NetworkTestSettings = {
-  payload: 'ping',
-  timeoutSeconds: 30,
-  skipTLSVerify: false,
-  maxRedirects: 10,
-  method: 'GET',
-  headers: '',
-  body: '',
-  hasBody: false,
-  // 空值表示使用工具默认的 User-Agent（TinkerKit Network Test）；见后端 userAgent()。
-  userAgent: '',
-  proxyType: '',
-  proxyAddress: '',
-  dnsMode: 'system',
-  dnsAddress: '',
-  interfaceName: '',
-};
-const defaultNetworkTestSources: NetworkTestSource[] = [
-  { id: 'local', name: '本机', kind: 'local', sshProfileID: '' },
-];
-function trimmedHostLabel(value: string | null | undefined) {
-  const trimmed = value?.trim() ?? '';
-  return trimmed || null;
-}
-
-// 标签标题用的主机名，不改下拉文案。本机、SSH 配置已失效、名称为空都不上报。
-// 否则优先用来源名称，再回退到它引用的 SSH 配置名。
-function networkTestTabHostName(
-  source: NetworkTestSource | null | undefined,
-  profiles: readonly { id: string; name: string }[],
-): string | null {
-  if (!source || isLocalSource(source)) return null;
-  const profileMissing =
-    source.kind === 'ssh' && !profiles.some((profile) => profile.id === source.sshProfileID);
-  if (profileMissing) return null;
-  return (
-    trimmedHostLabel(source.name) ??
-    trimmedHostLabel(profiles.find((profile) => profile.id === source.sshProfileID)?.name)
-  );
-}
-
-const defaultNetworkTestOptions: NetworkTestOptions = {
-  ...defaultNetworkTestSettings,
-  timeoutSeconds: String(defaultNetworkTestSettings.timeoutSeconds),
-  maxRedirects: String(defaultNetworkTestSettings.maxRedirects),
-};
-
-const protocolItems = [
-  { value: 'http', labelKey: 'networkTestTool.protocol.http' },
-  { value: 'tcp', labelKey: 'networkTestTool.protocol.tcp' },
-  { value: 'websocket', labelKey: 'networkTestTool.protocol.websocket' },
-  { value: 'udp', labelKey: 'networkTestTool.protocol.udp' },
-  { value: 'ntp', labelKey: 'networkTestTool.protocol.ntp' },
-  { value: 'rtsp', labelKey: 'networkTestTool.protocol.rtsp' },
-] as const;
-const stageOrder = [
-  'validate',
-  'proxy-resolve',
-  'ssh-connect',
-  'ssh-forward',
-  'dns-proxy',
-  'dns-target',
-  'tcp-connect',
-  'tunnel-route',
-  'proxy-tunnel',
-  'rtsp-options',
-  'rtsp-auth',
-  'rtsp-describe',
-  'udp-send',
-  'udp-response',
-  'ntp-request',
-  'ntp-response',
-  'tls',
-  'http-request',
-  'websocket-handshake',
-  'http-response',
-  'tls-probe',
-];
-const NO_PROXY = '__network-test-no-proxy__';
-const AUTOMATIC_INTERFACE = '__network-test-automatic-interface__';
-const HTTP_METHOD_PRESETS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
-
-// 本次运行内最近一次选中的来源：新建的网络测试标签沿用同一个来源。
-// 只活在内存里，不写 localStorage，也不跨重启恢复。
-const networkTestSourceMemory = createLastSourceMemory();
-
-function validIntegerInput(value: string, min: number, max: number) {
-  const trimmed = value.trim();
-  if (!/^\d+$/.test(trimmed)) return null;
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : null;
-}
-
-function toPersistedNetworkTestSettings(
-  options: NetworkTestOptions,
-  fallback: NetworkTestSettings,
-): NetworkTestSettings {
-  return {
-    payload: options.payload,
-    timeoutSeconds: validIntegerInput(options.timeoutSeconds, 1, 300) ?? fallback.timeoutSeconds,
-    skipTLSVerify: options.skipTLSVerify,
-    maxRedirects: validIntegerInput(options.maxRedirects, 0, 10) ?? fallback.maxRedirects,
-    method: options.method,
-    headers: options.headers,
-    body: options.body,
-    hasBody: options.hasBody,
-    userAgent: options.userAgent.trim(),
-    proxyType: options.proxyType,
-    proxyAddress: options.proxyAddress,
-    dnsMode: options.dnsMode,
-    dnsAddress: options.dnsAddress,
-    interfaceName: options.interfaceName,
-  };
-}
-
-function stageSortValue(stage: NetworkTestStage) {
-  const redirectCount = Number(/-redirect-(\d+)$/.exec(stage.id)?.[1] ?? 0);
-  const baseID = stage.id.replace(/-redirect-\d+$/, '');
-  const index = stageOrder.indexOf(baseID);
-  return {
-    redirectCount,
-    index: index < 0 ? stageOrder.length : index,
-    startedAt: stage.startedAt,
-  };
-}
-
-function httpResponseTone(statusCode: number) {
-  if (statusCode >= 200 && statusCode < 300) return { text: 'text-success', bar: 'bg-success' };
-  if (statusCode >= 500 && statusCode < 600)
-    return { text: 'text-destructive', bar: 'bg-destructive' };
-  return { text: 'text-warning', bar: 'bg-warning' };
-}
-
-// 带状态码的阶段取色：HTTP 响应阶段按状态码；RTSP 请求阶段的 3xx 是服务端要求的绕行，
-// 用警示色表示，失败状态仍保留错误色。
-function stageResponseTone(stageLabelID: string, status: string, statusCode: number) {
-  if (statusCode <= 0) return null;
-  if (stageLabelID === 'http-response') return httpResponseTone(statusCode);
-  if ((stageLabelID === 'rtsp-options' || stageLabelID === 'rtsp-describe') && status !== 'error')
-    return httpResponseTone(statusCode);
-  return null;
-}
-
-function sortedStages(stages: NetworkTestStage[]) {
-  return [...stages].sort((a, b) => {
-    const aOrder = stageSortValue(a);
-    const bOrder = stageSortValue(b);
-    return (
-      aOrder.redirectCount - bOrder.redirectCount ||
-      aOrder.index - bOrder.index ||
-      aOrder.startedAt - bOrder.startedAt
-    );
-  });
-}
-
-// 阶段行的说明文字可能长于行宽：横向可滚、不显示滚动条、两端按实际溢出量渐隐，不再截断成省略号。
-// 这里不复用 ScrollArea：它会固定给内容加 4px 内边距（为边缘控件的焦点环预留），而用负 margin 抵消
-// 会把文字压到裁切边缘并让左端出现假渐隐；这些提示行本身没有可聚焦控件，用 .no-scrollbar 隐藏滚动条
-// 即可（与浮层、命令面板内部滚动同一做法）。完整内容同时保留在 title 与阶段详情里。
-function StageHintLine({ text, className }: { text: string; className: string }) {
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const element = scrollerRef.current;
-    if (!element) return;
-    const sync = () => {
-      element.style.setProperty('--scroll-area-overflow-x-start', `${element.scrollLeft}px`);
-      element.style.setProperty(
-        '--scroll-area-overflow-x-end',
-        `${element.scrollWidth - element.clientWidth - element.scrollLeft}px`,
-      );
-    };
-    const observer = new ResizeObserver(sync);
-    observer.observe(element);
-    element.addEventListener('scroll', sync, { passive: true });
-    sync();
-    return () => {
-      observer.disconnect();
-      element.removeEventListener('scroll', sync);
-    };
-  }, [text]);
-  return (
-    <div
-      ref={scrollerRef}
-      className={`no-scrollbar scroll-fade-x overflow-x-auto overflow-y-hidden whitespace-nowrap ${className}`}
-      title={text}
-    >
-      {text}
-    </div>
-  );
-}
+  defaultNetworkTestOptions,
+  defaultNetworkTestSettings,
+  defaultNetworkTestSources,
+  formatTestDuration,
+  httpResponseTone,
+  networkTestSourceMemory,
+  networkTestTabHostName,
+  protocolItems,
+  sortedStages,
+  toPersistedNetworkTestSettings,
+  type DisplayResult,
+  type NetworkTestOptions,
+  type NetworkTestStage,
+  type NetworkTestUpdate,
+  type ProtocolSelection,
+} from './network-test/types-and-utils';
 
 export default function NetworkTestTool({
   active,
@@ -321,6 +122,7 @@ export default function NetworkTestTool({
   const settingsNeedSave = useRef(false);
   const pendingSettingsSave = useRef<NetworkTestSettings | null>(null);
   const settingsSaveRunning = useRef(false);
+
   const flushSettingsSave = () => {
     if (!settingsReady.current || settingsSaveRunning.current || !pendingSettingsSave.current)
       return;
@@ -339,6 +141,7 @@ export default function NetworkTestTool({
       if (pendingSettingsSave.current) flushSettingsSave();
     })();
   };
+
   const updateNetworkSettings = (patch: Partial<NetworkTestOptions>, persist = true) => {
     const next = { ...settingsRef.current, ...patch };
     settingsRef.current = next;
@@ -351,6 +154,7 @@ export default function NetworkTestTool({
     pendingSettingsSave.current = saved;
     flushSettingsSave();
   };
+
   const {
     payload,
     timeoutSeconds,
@@ -367,6 +171,7 @@ export default function NetworkTestTool({
     dnsAddress,
     interfaceName,
   } = networkSettings;
+
   const httpResponseStages = result
     ? sortedStages(result.stages).filter(
         (stage) =>
@@ -377,46 +182,6 @@ export default function NetworkTestTool({
   const footerHTTPResponseTone =
     lastHTTPResponseStatus !== undefined ? httpResponseTone(lastHTTPResponseStatus) : null;
 
-  const interfaceItems = useMemo(
-    () => [
-      { value: AUTOMATIC_INTERFACE, label: t('networkTestTool.interface.automatic') },
-      ...interfaces.map((item) => ({
-        value: item.name,
-        label: `${item.name}${item.addresses?.length ? ` · ${item.addresses.join(', ')}` : ''}`,
-      })),
-    ],
-    [interfaces, t],
-  );
-  const proxyItems = useMemo(
-    () => [
-      { value: NO_PROXY, label: t('networkTestTool.proxy.none') },
-      { value: 'system', label: t('networkTestTool.proxy.system') },
-      { value: 'http', label: t('networkTestTool.proxy.http') },
-      { value: 'socks5', label: t('networkTestTool.proxy.socks5') },
-    ],
-    [t],
-  );
-  const userAgentItems = useMemo(
-    () => [
-      { value: USER_AGENT_DEFAULT, label: t('networkTestTool.userAgent.option.default') },
-      ...userAgentPresets.map((preset) => ({
-        value: preset.id,
-        label: t(preset.labelKey, { version: preset.version }),
-      })),
-      { value: USER_AGENT_CUSTOM, label: t('networkTestTool.userAgent.option.custom') },
-    ],
-    [t],
-  );
-  const dnsItems = useMemo(
-    () => [
-      { value: 'system', label: t('networkTestTool.dns.system') },
-      { value: 'custom', label: t('networkTestTool.dns.custom') },
-      ...(proxyType === 'socks5' || proxyType === 'system'
-        ? [{ value: 'proxy', label: t('networkTestTool.dns.proxy') }]
-        : []),
-    ],
-    [proxyType, t],
-  );
   const detectedProtocol = detectTargetProtocol(target);
   const effectiveProtocol = protocolSelection === 'auto' ? detectedProtocol : protocolSelection;
   // 未选择时跟随本工具上次选中的来源（仍在列表里才行），否则跟随列表首项；
@@ -438,6 +203,7 @@ export default function NetworkTestTool({
   useWorkspaceTabTitle(networkTestTabHostName(selectedSource, profiles));
   const unsupportedRemoteProtocol =
     remoteSourceSelected && effectiveProtocol !== null && effectiveProtocol !== 'http';
+
   const sourceDisplayName = useCallback(
     (source: NetworkTestSource) =>
       isLocalSource(source)
@@ -457,6 +223,7 @@ export default function NetworkTestTool({
       })),
     [networkTestSources, sourceDisplayName],
   );
+
   // 高级选项全部展示、不按协议过滤：字段是否生效只影响校验，不影响可见性。
   const supportsRedirectSettings =
     effectiveProtocol === 'http' ||
@@ -471,6 +238,7 @@ export default function NetworkTestTool({
       !Number.isInteger(redirectLimit) ||
       redirectLimit < 0 ||
       redirectLimit > 10);
+
   const protocolOptions = [
     {
       value: 'auto',
@@ -742,10 +510,6 @@ export default function NetworkTestTool({
     elapsed,
     ...stages.map((stage) => stage.finishedAt - (testStartedAt || stage.startedAt)),
   );
-  const durationText = (milliseconds: number) =>
-    milliseconds < 1000
-      ? t('networkTestTool.duration.milliseconds', { value: Math.max(0, milliseconds) })
-      : t('networkTestTool.duration.seconds', { value: (milliseconds / 1000).toFixed(2) });
 
   return (
     <>
@@ -869,247 +633,14 @@ export default function NetworkTestTool({
             }
           />
           <ToolLayoutContent className="px-2">
-            <div className="flex h-full min-h-0 flex-col">
-              {stages.length ? (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  {/* 表头与数据行共用列网格：行内左右各 12px；数据行位于 ScrollArea 内，其右侧还预留 8px 滚动条宽度，故表头右侧为 20px。 */}
-                  <div className="grid shrink-0 grid-cols-[150px_minmax(0,1fr)_88px] gap-3 pl-3 pr-5 py-2 text-[10px] font-medium text-muted-foreground max-[700px]:grid-cols-[112px_minmax(0,1fr)_74px]">
-                    <span>{t('networkTestTool.waterfall.stage')}</span>
-                    <span>{t('networkTestTool.waterfall.timeline')}</span>
-                    <span className="text-right">{t('networkTestTool.waterfall.duration')}</span>
-                  </div>
-                  <ScrollArea
-                    className="min-h-0 flex-1 [padding-inline-end:var(--overlay-scrollbar-size)]"
-                    edgeOverlay
-                    options={{ overflow: { x: 'hidden' } }}
-                  >
-                    <div className="pb-3">
-                      {stages.map((stage, index) => {
-                        const redirectMatch = /^(.+)-redirect-(\d+)$/.exec(stage.id);
-                        const stageLabelID = redirectMatch?.[1] ?? stage.id;
-                        const redirectCount = stage.meta?.redirectCount ?? redirectMatch?.[2];
-                        const redirectLabel =
-                          redirectCount &&
-                          (stageLabelID === 'http-request' ||
-                            stageLabelID === 'websocket-handshake' ||
-                            stageLabelID === 'rtsp-options' ||
-                            stageLabelID === 'rtsp-describe')
-                            ? t('networkTestTool.redirects.request', { count: redirectCount })
-                            : null;
-                        const resolver = stage.meta?.resolver;
-                        let resolutionKind: string | null = null;
-                        if (resolver === 'ssh-remote') resolutionKind = 'sshRemote';
-                        else if (resolver === 'system') resolutionKind = 'system';
-                        else if (resolver === 'literal') resolutionKind = 'literal';
-                        else if (resolver === 'proxy' || stage.meta?.targetResolution === 'proxy') {
-                          resolutionKind = 'proxy';
-                        } else if (resolver) resolutionKind = 'custom';
-                        const resolutionSummary =
-                          resolutionKind === 'custom'
-                            ? t('networkTestTool.dns.resolution.custom.summary', {
-                                server: resolver,
-                              })
-                            : resolutionKind
-                              ? t(`networkTestTool.dns.resolution.${resolutionKind}.summary`)
-                              : null;
-                        const resolutionDetail =
-                          resolutionKind === 'custom'
-                            ? t('networkTestTool.dns.resolution.custom.detail', {
-                                server: resolver,
-                              })
-                            : resolutionKind
-                              ? t(`networkTestTool.dns.resolution.${resolutionKind}.detail`)
-                              : null;
-                        const start = Math.max(
-                          0,
-                          stage.startedAt - (testStartedAt || stage.startedAt),
-                        );
-                        const firstByteAt = Number(stage.meta?.firstByteAt);
-                        const firstByteDuration =
-                          stageLabelID === 'http-response' &&
-                          stage.meta?.firstByteAt &&
-                          Number.isFinite(firstByteAt) &&
-                          firstByteAt >= stage.startedAt
-                            ? firstByteAt - stage.startedAt
-                            : null;
-                        const duration =
-                          stage.status === 'running'
-                            ? Math.max(40, now - stage.startedAt)
-                            : stage.durationMillis;
-                        const left = Math.min(99, (start / timelineDuration) * 100);
-                        const width = Math.min(
-                          100 - left,
-                          Math.max(0.6, (duration / timelineDuration) * 100),
-                        );
-                        const responseTone = stageResponseTone(
-                          stageLabelID,
-                          stage.status,
-                          stage.statusCode,
-                        );
-                        // 经隧道出口时握手对象是本机隧道端点，用警示色并补充说明，
-                        // 避免把 tcp-connect 的「成功」读成设备可达。
-                        const reachabilityTone =
-                          stage.meta?.reachability === 'unverified' &&
-                          (stage.status === 'success' || stage.status === 'running')
-                            ? { text: 'text-warning', bar: 'bg-warning' }
-                            : null;
-                        // 经隧道或经代理的连接都要说明下一跳是什么，避免把「连接成功」
-                        // 读成目标设备可达。
-                        let outboundHint: string | null = null;
-                        if (
-                          stageLabelID !== 'tunnel-route' &&
-                          stage.meta?.reachability === 'unverified'
-                        ) {
-                          if (stage.meta.outbound === 'ssh') {
-                            outboundHint = t('networkTestTool.outbound.ssh.summary', {
-                              source: stage.meta.source ?? '',
-                            });
-                          } else if (stage.meta.outbound === 'proxy') {
-                            outboundHint = t('networkTestTool.outbound.proxy.summary', {
-                              proxy: stage.meta.proxy ?? '',
-                            });
-                          } else if (stage.meta.tunnelInterface) {
-                            outboundHint = t('networkTestTool.outbound.tunnel.withInterface', {
-                              interface: stage.meta.tunnelInterface,
-                            });
-                          } else {
-                            outboundHint = t('networkTestTool.outbound.tunnel.withoutInterface');
-                          }
-                        }
-                        const statusTextColor =
-                          reachabilityTone?.text ??
-                          responseTone?.text ??
-                          (stage.status === 'success'
-                            ? 'text-success'
-                            : stage.status === 'running'
-                              ? 'text-primary'
-                              : 'text-destructive');
-                        const color =
-                          reachabilityTone?.bar ??
-                          responseTone?.bar ??
-                          (stage.status === 'success'
-                            ? 'bg-success'
-                            : stage.status === 'running'
-                              ? 'bg-primary'
-                              : 'bg-destructive');
-                        return (
-                          <div
-                            key={stage.id}
-                            className={`grid grid-cols-[150px_minmax(0,1fr)_88px] gap-3 px-3 py-2.5 text-xs max-[700px]:grid-cols-[112px_minmax(0,1fr)_74px] ${index % 2 === 1 ? 'bg-muted/30 rounded-md' : ''}`}
-                          >
-                            <div className="min-w-0">
-                              <div className="truncate font-medium">
-                                {t(`networkTestTool.stages.${stageLabelID}`)}
-                              </div>
-                              {redirectLabel ? (
-                                <StageHintLine
-                                  text={redirectLabel}
-                                  className="mt-0.5 text-[10px] text-warning"
-                                />
-                              ) : null}
-                              {resolutionSummary ? (
-                                <StageHintLine
-                                  text={resolutionSummary}
-                                  className={`${redirectLabel ? 'mt-0' : 'mt-0.5'} text-[10px] text-muted-foreground`}
-                                />
-                              ) : null}
-                              {outboundHint ? (
-                                <StageHintLine
-                                  text={outboundHint}
-                                  className={`${resolutionSummary ? 'mt-0' : 'mt-0.5'} text-[10px] text-warning`}
-                                />
-                              ) : null}
-                              <div
-                                className={`${resolutionSummary || outboundHint ? 'mt-0' : 'mt-0.5'} text-[10px] ${statusTextColor}`}
-                              >
-                                {stage.statusCode ? `${stage.statusCode} · ` : ''}
-                                {t(`networkTestTool.status.${stage.status}`)}
-                              </div>
-                            </div>
-                            <div className="relative mx-1.5 min-h-8 self-center rounded-sm bg-muted/35">
-                              <div className="absolute inset-x-2 inset-y-0">
-                                <div
-                                  className={`absolute top-1/2 h-2 -translate-y-1/2 rounded-sm ${color} ${stage.status === 'running' ? 'animate-pulse motion-reduce:animate-none' : ''}`}
-                                  style={{ left: `${left}%`, width: `${width}%` }}
-                                />
-                              </div>
-                            </div>
-                            <div className="self-center text-right font-mono text-[10px] text-muted-foreground">
-                              {stage.status === 'running'
-                                ? durationText(Math.max(0, now - stage.startedAt))
-                                : durationText(stage.durationMillis)}
-                            </div>
-                            <details className="col-span-full -mt-1 min-w-0 text-[11px]">
-                              <summary className="w-fit cursor-pointer select-none text-muted-foreground">
-                                {t('networkTestTool.waterfall.details')}
-                              </summary>
-                              <div className="grid gap-2 py-2">
-                                {resolutionDetail ? (
-                                  <p className="m-0 text-muted-foreground">{resolutionDetail}</p>
-                                ) : null}
-                                {stage.request ? (
-                                  <pre className="m-0 whitespace-pre-wrap break-all rounded-sm bg-muted/30 p-2 font-mono text-[10px]">
-                                    {stage.request}
-                                  </pre>
-                                ) : null}
-                                {stage.response ? (
-                                  <pre className="m-0 whitespace-pre-wrap break-all rounded-sm bg-muted/30 p-2 font-mono text-[10px]">
-                                    {formatBackendError(stage.response)}
-                                  </pre>
-                                ) : null}
-                                {stageLabelID === 'http-response' &&
-                                stage.status === 'running' &&
-                                !stage.meta?.firstByteAt &&
-                                stage.meta?.phase ? (
-                                  <p className="m-0 text-muted-foreground">
-                                    {formatBackendError(stage.meta.phase)}
-                                  </p>
-                                ) : null}
-                                {firstByteDuration !== null ? (
-                                  <p className="m-0 text-muted-foreground">
-                                    {t('networkTestTool.waterfall.firstByteLatency', {
-                                      duration: durationText(firstByteDuration),
-                                    })}
-                                  </p>
-                                ) : null}
-                                {stageLabelID !== 'http-response' &&
-                                stage.meta &&
-                                Object.keys(stage.meta).length ? (
-                                  <pre className="m-0 whitespace-pre-wrap break-all rounded-sm bg-muted/30 p-2 font-mono text-[10px]">
-                                    {JSON.stringify(
-                                      Object.fromEntries(
-                                        Object.entries(stage.meta).map(([key, value]) => [
-                                          key,
-                                          formatBackendError(value),
-                                        ]),
-                                      ),
-                                      null,
-                                      2,
-                                    )}
-                                  </pre>
-                                ) : null}
-                                {stage.error ? (
-                                  <p className="m-0 break-all text-destructive">
-                                    {formatBackendError(stage.error)}
-                                  </p>
-                                ) : null}
-                              </div>
-                            </details>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </ScrollArea>
-                </div>
-              ) : !result && !running ? (
-                <ToolEmptyState
-                  className="min-h-48"
-                  icon={Network}
-                  title={t('networkTestTool.emptyTitle')}
-                  hint={t('networkTestTool.empty')}
-                />
-              ) : null}
-            </div>
+            <NetworkTestTimeline
+              stages={stages}
+              result={result}
+              running={running}
+              testStartedAt={testStartedAt}
+              now={now}
+              timelineDuration={timelineDuration}
+            />
           </ToolLayoutContent>
           <ToolLayoutFooter>
             <div className="flex items-center justify-between gap-3 pt-3">
@@ -1121,7 +652,7 @@ export default function NetworkTestTool({
                     {t(`networkTestTool.status.${result.status}`)}
                   </span>
                   <span className="shrink-0 text-muted-foreground">
-                    {durationText(result.durationMillis)}
+                    {formatTestDuration(t, result.durationMillis)}
                   </span>
                 </div>
               ) : running ? (
@@ -1130,7 +661,9 @@ export default function NetworkTestTool({
                   aria-live="polite"
                 >
                   <span className="size-1.5 animate-pulse rounded-full bg-primary motion-reduce:animate-none" />
-                  <span>{t('networkTestTool.running', { elapsed: durationText(elapsed) })}</span>
+                  <span>
+                    {t('networkTestTool.running', { elapsed: formatTestDuration(t, elapsed) })}
+                  </span>
                 </div>
               ) : null}
               <ToolActionBar
@@ -1176,485 +709,39 @@ export default function NetworkTestTool({
           </ToolLayoutFooter>
         </ToolLayout>
       </Reveal>
-      <Dialog open={advancedSettingsOpen} onOpenChange={setAdvancedSettingsOpen}>
-        <DialogContent className="grid max-h-[min(680px,calc(100dvh-2rem))] min-h-0 sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>{t('networkTestTool.advanced.title')}</DialogTitle>
-          </DialogHeader>
-          <div className="no-scrollbar -m-1 grid min-h-0 grid-cols-2 gap-x-5 gap-y-3 overflow-y-auto p-1 max-[450px]:grid-cols-1">
-            {remoteSourceSelected ? (
-              <p className="col-span-2 m-0 text-xs leading-5 text-muted-foreground max-[450px]:col-span-1">
-                {t('networkTestTool.source.remoteRoutingNote')}
-              </p>
-            ) : null}
-            <ToolHeaderField
-              label={t('networkTestTool.proxy.label')}
-              labelId="network-test-proxy-label"
-            >
-              <Select
-                value={proxyType || NO_PROXY}
-                onValueChange={(value) => {
-                  const nextProxyType = value === NO_PROXY ? '' : ((value ?? '') as ProxyType);
-                  updateNetworkSettings({
-                    proxyType: nextProxyType,
-                    ...(nextProxyType !== 'socks5' &&
-                    nextProxyType !== 'system' &&
-                    dnsMode === 'proxy'
-                      ? { dnsMode: 'system' }
-                      : {}),
-                  });
-                }}
-                items={proxyItems}
-              >
-                <SelectTrigger
-                  disabled={running || remoteSourceSelected}
-                  aria-labelledby="network-test-proxy-label"
-                  className="w-full"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {proxyItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </ToolHeaderField>
-            {proxyType === 'http' || proxyType === 'socks5' ? (
-              <ToolHeaderField
-                label={t('networkTestTool.proxy.address')}
-                htmlFor="network-test-proxy-address"
-              >
-                <Input
-                  id="network-test-proxy-address"
-                  value={proxyAddress}
-                  onChange={(event) => updateNetworkSettings({ proxyAddress: event.target.value })}
-                  onKeyDown={submitOnEnter}
-                  disabled={running || remoteSourceSelected}
-                  placeholder={t('networkTestTool.proxy.addressPlaceholder')}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  className="font-mono text-xs"
-                />
-              </ToolHeaderField>
-            ) : null}
-            <ToolHeaderField
-              label={t('networkTestTool.dns.label')}
-              labelId="network-test-dns-label"
-            >
-              <Select
-                value={dnsMode}
-                onValueChange={(value) =>
-                  value && updateNetworkSettings({ dnsMode: value as DNSMode })
-                }
-                items={dnsItems}
-              >
-                <SelectTrigger
-                  disabled={running || remoteSourceSelected}
-                  aria-labelledby="network-test-dns-label"
-                  className="w-full"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {dnsItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </ToolHeaderField>
-            {dnsMode === 'custom' ? (
-              <ToolHeaderField
-                label={t('networkTestTool.dns.address')}
-                htmlFor="network-test-dns-address"
-              >
-                <Input
-                  id="network-test-dns-address"
-                  value={dnsAddress}
-                  onChange={(event) => updateNetworkSettings({ dnsAddress: event.target.value })}
-                  onKeyDown={submitOnEnter}
-                  disabled={running || remoteSourceSelected}
-                  placeholder={t('networkTestTool.dns.addressPlaceholder')}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  className="font-mono text-xs"
-                />
-              </ToolHeaderField>
-            ) : null}
-            <ToolHeaderField
-              label={t('networkTestTool.tls.skipVerification')}
-              labelId="network-test-skip-tls-verify-label"
-            >
-              <div className="flex min-h-8 items-center justify-between gap-3">
-                <span
-                  id="network-test-skip-tls-verify-description"
-                  className="text-xs leading-5 text-muted-foreground"
-                >
-                  {t('networkTestTool.tls.skipVerificationNote')}
-                </span>
-                <Switch
-                  checked={skipTLSVerify}
-                  onCheckedChange={(checked) =>
-                    updateNetworkSettings({ skipTLSVerify: checked === true })
-                  }
-                  disabled={running}
-                  size="sm"
-                  aria-labelledby="network-test-skip-tls-verify-label"
-                  aria-describedby="network-test-skip-tls-verify-description"
-                />
-              </div>
-            </ToolHeaderField>
-            <ToolHeaderField
-              label={t('networkTestTool.redirects.label')}
-              htmlFor="network-test-max-redirects"
-            >
-              <Input
-                id="network-test-max-redirects"
-                type="number"
-                min={0}
-                max={10}
-                step={1}
-                value={maxRedirects}
-                onChange={(event) => updateNetworkSettings({ maxRedirects: event.target.value })}
-                onKeyDown={submitOnEnter}
-                disabled={running}
-                aria-describedby="network-test-max-redirects-note"
-                className="font-mono text-xs"
-              />
-              <p
-                id="network-test-max-redirects-note"
-                className="m-0 text-xs leading-5 text-muted-foreground"
-              >
-                {t('networkTestTool.redirects.note')}
-              </p>
-            </ToolHeaderField>
-            <ToolHeaderField
-              label={t('networkTestTool.userAgent.label')}
-              labelId="network-test-user-agent-label"
-              className="col-span-2 max-[450px]:col-span-1"
-            >
-              <div className="grid gap-2">
-                <Select
-                  value={userAgentSelection}
-                  onValueChange={(value) => {
-                    if (!value) return;
-                    setUserAgentSelection(value);
-                    const preset = userAgentPresets.find((item) => item.id === value);
-                    if (preset) {
-                      updateNetworkSettings({ userAgent: presetUserAgent(preset) });
-                    } else if (value === USER_AGENT_DEFAULT) {
-                      updateNetworkSettings({ userAgent: '' });
-                    }
-                  }}
-                  items={userAgentItems}
-                >
-                  <SelectTrigger
-                    disabled={running}
-                    aria-labelledby="network-test-user-agent-label"
-                    className="w-full"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {userAgentItems.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                {userAgentSelection === USER_AGENT_CUSTOM ? (
-                  <Input
-                    id="network-test-user-agent"
-                    aria-label={t('networkTestTool.userAgent.customLabel')}
-                    value={userAgent}
-                    onChange={(event) => updateNetworkSettings({ userAgent: event.target.value })}
-                    onKeyDown={submitOnEnter}
-                    disabled={running}
-                    placeholder={t('networkTestTool.userAgent.customPlaceholder')}
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    className="font-mono text-xs"
-                  />
-                ) : null}
-              </div>
-            </ToolHeaderField>
-            <p className="col-span-2 m-0 text-xs leading-5 text-muted-foreground max-[450px]:col-span-1">
-              {t('networkTestTool.userAgent.note')}
-            </p>
-            <ToolHeaderField
-              label={t('networkTestTool.udp.payload')}
-              htmlFor="network-test-udp-payload"
-              className="col-span-2 max-[450px]:col-span-1"
-            >
-              <Input
-                id="network-test-udp-payload"
-                value={payload}
-                onChange={(event) => updateNetworkSettings({ payload: event.target.value })}
-                onKeyDown={submitOnEnter}
-                disabled={running}
-                placeholder={t('networkTestTool.udp.payloadPlaceholder')}
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                className="font-mono text-xs"
-              />
-            </ToolHeaderField>
-            <p className="col-span-2 m-0 text-xs leading-5 text-muted-foreground max-[450px]:col-span-1">
-              {t('networkTestTool.udp.payloadNote')}
-            </p>
-            <ToolHeaderField
-              label={t('networkTestTool.interface.label')}
-              labelId="network-test-interface-label"
-              className="col-span-2 max-[450px]:col-span-1"
-            >
-              <Select
-                value={interfaceName || AUTOMATIC_INTERFACE}
-                onValueChange={(value) =>
-                  updateNetworkSettings({
-                    interfaceName: value === AUTOMATIC_INTERFACE ? '' : (value ?? ''),
-                  })
-                }
-                items={interfaceItems}
-              >
-                <SelectTrigger
-                  disabled={running || remoteSourceSelected}
-                  aria-labelledby="network-test-interface-label"
-                  className="w-full"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {interfaceItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </ToolHeaderField>
-            {!remoteSourceSelected ? (
-              <p className="col-span-2 m-0 text-xs leading-5 text-muted-foreground max-[450px]:col-span-1">
-                {t('networkTestTool.advanced.routingNote')}
-              </p>
-            ) : null}
-          </div>
-        </DialogContent>
-      </Dialog>
-      <Dialog open={requestSettingsOpen} onOpenChange={setRequestSettingsOpen}>
-        <DialogContent className="grid max-h-[min(720px,calc(100dvh-2rem))] min-h-0 sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{t('networkTestTool.requestSettings.title')}</DialogTitle>
-          </DialogHeader>
-          <ScrollArea className="min-h-0 -m-1 p-1">
-            <div className="grid gap-4">
-              <ToolHeaderField
-                label={t('networkTestTool.curl.label')}
-                htmlFor="network-test-curl-command"
-              >
-                <Textarea
-                  id="network-test-curl-command"
-                  value={curlCommand}
-                  onChange={(event) => setCurlCommand(event.target.value)}
-                  disabled={running}
-                  placeholder={t('networkTestTool.curl.placeholder')}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  rows={4}
-                  className="max-h-40 min-h-24 resize-y overflow-auto font-mono text-xs"
-                />
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={importCurlCommand}
-                    disabled={running || !curlCommand.trim()}
-                  >
-                    <Code weight="regular" />
-                    {t('networkTestTool.curl.parse')}
-                  </Button>
-                </div>
-              </ToolHeaderField>
-              <ToolHeaderField
-                label={t('networkTestTool.requestSettings.method')}
-                htmlFor="network-test-http-method"
-              >
-                <Input
-                  id="network-test-http-method"
-                  list="network-test-http-method-options"
-                  value={method}
-                  onChange={(event) => updateNetworkSettings({ method: event.target.value })}
-                  disabled={running}
-                  placeholder={t('networkTestTool.requestSettings.methodPlaceholder')}
-                  autoCapitalize="characters"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  className="font-mono text-xs"
-                />
-                <datalist id="network-test-http-method-options">
-                  {HTTP_METHOD_PRESETS.map((httpMethod) => (
-                    <option key={httpMethod} value={httpMethod} />
-                  ))}
-                </datalist>
-              </ToolHeaderField>
-              <ToolHeaderField
-                label={t('networkTestTool.requestSettings.headers')}
-                htmlFor="network-test-http-headers"
-              >
-                <Textarea
-                  id="network-test-http-headers"
-                  value={headers}
-                  onChange={(event) => updateNetworkSettings({ headers: event.target.value })}
-                  disabled={running}
-                  placeholder={t('networkTestTool.requestSettings.headersPlaceholder')}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  rows={5}
-                  className="max-h-40 min-h-28 resize-y overflow-auto font-mono text-xs"
-                />
-              </ToolHeaderField>
-              <ToolHeaderField
-                label={t('networkTestTool.requestSettings.sendBody')}
-                labelId="network-test-http-has-body-label"
-              >
-                <div className="flex min-h-8 items-center justify-between gap-3">
-                  <span className="text-xs leading-5 text-muted-foreground">
-                    {t('networkTestTool.requestSettings.sendBodyNote')}
-                  </span>
-                  <Switch
-                    checked={hasBody}
-                    onCheckedChange={(checked) =>
-                      updateNetworkSettings({ hasBody: checked === true })
-                    }
-                    disabled={running}
-                    size="sm"
-                    aria-labelledby="network-test-http-has-body-label"
-                  />
-                </div>
-              </ToolHeaderField>
-              <ToolHeaderField
-                label={t('networkTestTool.requestSettings.body')}
-                htmlFor="network-test-http-body"
-              >
-                <Textarea
-                  id="network-test-http-body"
-                  value={body}
-                  onChange={(event) =>
-                    updateNetworkSettings({ body: event.target.value, hasBody: true })
-                  }
-                  disabled={running || !hasBody}
-                  placeholder={t('networkTestTool.requestSettings.bodyPlaceholder')}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  rows={5}
-                  className="max-h-40 min-h-28 resize-y overflow-auto font-mono text-xs"
-                />
-              </ToolHeaderField>
-            </div>
-          </ScrollArea>
-        </DialogContent>
-      </Dialog>
-      <TargetHostManagerDialog<NetworkTestSource, NetworkTestSource>
+      <NetworkTestAdvancedDialog
+        open={advancedSettingsOpen}
+        onOpenChange={setAdvancedSettingsOpen}
+        running={running}
+        remoteSourceSelected={remoteSourceSelected}
+        networkSettings={networkSettings}
+        updateNetworkSettings={updateNetworkSettings}
+        userAgentSelection={userAgentSelection}
+        onUserAgentSelectionChange={setUserAgentSelection}
+        interfaces={interfaces}
+        onSubmitOnEnter={submitOnEnter}
+      />
+      <NetworkTestRequestDialog
+        open={requestSettingsOpen}
+        onOpenChange={setRequestSettingsOpen}
+        running={running}
+        curlCommand={curlCommand}
+        onCurlCommandChange={setCurlCommand}
+        onImportCurl={importCurlCommand}
+        method={method}
+        headers={headers}
+        hasBody={hasBody}
+        body={body}
+        updateNetworkSettings={updateNetworkSettings}
+      />
+      <NetworkTestSourceDialog
         open={sourceManagerOpen}
         onOpenChange={setSourceManagerOpen}
-        items={networkTestSources}
-        itemKey={(item) => item.id}
-        itemName={(item) => sourceLabel(item, t('networkTestTool.source.local'))}
-        activeKey={effectiveSourceID}
-        itemDisabled={isLocalSource}
-        createDraft={() => ({
-          id: '',
-          name: '',
-          kind: 'ssh',
-          sshProfileID: profiles[0]?.id ?? '',
-        })}
-        toDraft={(item) => ({ ...item })}
-        commitDraft={(draft, previous) => {
-          const profile = profiles.find((item) => item.id === draft.sshProfileID);
-          if (!profile) return t('networkTestTool.source.sshProfileRequired');
-          const next: NetworkTestSource = {
-            id: draft.id || `network-test:${crypto.randomUUID()}`,
-            name: draft.name.trim() || profile.name,
-            kind: 'ssh',
-            sshProfileID: profile.id,
-          };
-          return upsertManagerItem(previous, next, (item) => item.id, draft.id || undefined);
-        }}
-        saveItems={saveNetworkSources}
+        sources={networkTestSources}
+        effectiveSourceID={effectiveSourceID}
+        profiles={profiles}
         saving={savingSources}
-        renderMeta={(item) =>
-          item.id === 'local' || item.kind === 'local' ? (
-            <span>{t('networkTestTool.source.local')}</span>
-          ) : (
-            <>
-              <span>{t('networkTestTool.source.kindSSH')}</span>
-              {!profiles.some((profile) => profile.id === item.sshProfileID) ? (
-                <Badge variant="destructive">{t('networkTestTool.source.profileMissing')}</Badge>
-              ) : null}
-            </>
-          )
-        }
-        renderForm={({ draft, setDraft }) => (
-          <>
-            <ToolHeaderField label={t('networkTestTool.source.name')}>
-              <Input
-                value={draft.name}
-                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-                placeholder={t('networkTestTool.source.namePlaceholder')}
-              />
-            </ToolHeaderField>
-            <ToolHeaderField label={t('networkTestTool.source.sshProfile')}>
-              <SSHProfileFormField
-                value={draft.sshProfileID}
-                onSelect={(profile) =>
-                  setDraft({
-                    ...draft,
-                    sshProfileID: profile?.id ?? '',
-                    name: draft.name.trim() || profile?.name || draft.name,
-                  })
-                }
-                placeholder={t('networkTestTool.source.selectSSHProfile')}
-              />
-            </ToolHeaderField>
-          </>
-        )}
-        strings={{
-          title: t('networkTestTool.source.managerTitle'),
-          edit: t('networkTestTool.source.edit'),
-          remove: t('networkTestTool.source.remove'),
-          dragItem: (name) => t('sidebar.dragTool', { name }),
-          empty: t('networkTestTool.source.empty'),
-          emptyHint: t('networkTestTool.source.emptyHint'),
-          save: t('common.save'),
-          back: t('common.cancel'),
-          discardTitle: t('networkTestTool.source.discardTitle'),
-          discardDescription: t('networkTestTool.source.discardDescription'),
-          discardConfirm: t('networkTestTool.source.discardConfirm'),
-          removeTitle: t('networkTestTool.source.removeConfirmTitle'),
-          removeDescription: (name) =>
-            t('networkTestTool.source.removeConfirmDescription', { name }),
-          formTitle: (editing) =>
-            t(editing ? 'networkTestTool.source.edit' : 'networkTestTool.source.add'),
-        }}
+        onSaveSources={saveNetworkSources}
       />
     </>
   );

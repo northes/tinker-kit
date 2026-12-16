@@ -1,4 +1,4 @@
-package main
+package audioconvert
 
 import (
 	"context"
@@ -11,38 +11,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-const audioPreviewURLPrefix = "/audio-preview/"
-
-// AudioPreviewRequest 是一条音频的试听请求。Mode 为 source 时忽略其余参数，
-// 为 adjusted 时按 Format/BitrateKbps/SampleRate/Channels 转码。
-type AudioPreviewRequest struct {
-	Path        string `json:"path"`
-	Mode        string `json:"mode"` // "source" | "adjusted"
-	Format      string `json:"format"`
-	BitrateKbps int    `json:"bitrateKbps"`
-	SampleRate  int    `json:"sampleRate"`
-	Channels    int    `json:"channels"`
-}
-
-// AudioPreview 描述可直接填入 <audio src> 的地址；Cached 表示本次命中缓存。
-type AudioPreview struct {
-	URL    string `json:"url"`
-	Cached bool   `json:"cached"`
-}
-
-// audioPreviewCall 合并同一缓存键的并发请求：首个请求转码，其余等待结果。
-type audioPreviewCall struct {
+// previewCall 合并同一缓存键的并发请求：首个请求转码，其余等待结果。
+type previewCall struct {
 	done    chan struct{}
-	preview AudioPreview
+	preview Preview
 	err     error
 }
 
-// audioPreviewFile 是一次转码产出的临时文件。
-type audioPreviewFile struct {
+// previewFile 是一次转码产出的临时文件。
+type previewFile struct {
 	token    string
 	fileName string
 }
@@ -61,19 +40,17 @@ var audioPreviewContentTypes = map[string]string{
 	".wma":  "audio/x-ms-wma",
 }
 
-// ChooseDirectory 在 Go 侧发起系统目录面板，用户取消时返回空串与 nil。
-// 面板不经过前端 Dialogs.OpenFile，避免它在 React 弹窗内被当作窗口模态 sheet 而静默失败。
-func (s *AudioConvertService) ChooseDirectory(ctx context.Context) (string, error) {
+// ChooseDirectory 发起系统目录面板，用户取消时返回空串与 nil。
+func (s *Service) ChooseDirectory(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	pick := s.pickDirectory
-	if pick == nil {
-		pick = chooseAudioDirectory
+	if s.pickDirectory == nil {
+		return "", userError("errors.common.notInitialized")
 	}
-	directory, err := pick()
+	directory, err := s.pickDirectory()
 	if err != nil {
-		var localized *localizedError
+		var localized *LocalizedError
 		if errors.As(err, &localized) {
 			return "", err
 		}
@@ -82,33 +59,22 @@ func (s *AudioConvertService) ChooseDirectory(ctx context.Context) (string, erro
 	return directory, nil
 }
 
-// chooseAudioDirectory 发起系统目录面板。不 AttachToWindow：
-// Wails 在 macOS 上会把挂了父窗口的面板作为 sheet 模态呈现，这里按需求保持非模态面板。
-func chooseAudioDirectory() (string, error) {
-	app := application.Get()
-	if app == nil || app.Dialog == nil {
-		return "", userError("errors.common.notInitialized")
-	}
-	dialog := app.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).CanCreateDirectories(true)
-	return dialog.PromptForSingleSelection()
-}
-
 // PreparePreview 返回一条音频的试听地址。
 // source 直接映射原文件；adjusted 按导出参数转码到系统临时目录，不带音量滤镜。
-func (s *AudioConvertService) PreparePreview(ctx context.Context, req AudioPreviewRequest) (AudioPreview, error) {
+func (s *Service) PreparePreview(ctx context.Context, req PreviewRequest) (Preview, error) {
 	if err := ctx.Err(); err != nil {
-		return AudioPreview{}, err
+		return Preview{}, err
 	}
 	absolute, err := absoluteAudioPath(req.Path)
 	if err != nil {
-		return AudioPreview{}, userErrorCause("errors.audio.inputReadFailed", err)
+		return Preview{}, userErrorCause("errors.audio.inputReadFailed", err)
 	}
 	info, err := os.Lstat(absolute)
 	if err != nil {
-		return AudioPreview{}, userErrorCause("errors.audio.inputReadFailed", err)
+		return Preview{}, userErrorCause("errors.audio.inputReadFailed", err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return AudioPreview{}, userError("errors.audio.inputTypeInvalid")
+		return Preview{}, userError("errors.audio.inputTypeInvalid")
 	}
 	switch strings.ToLower(strings.TrimSpace(req.Mode)) {
 	case "source":
@@ -116,12 +82,12 @@ func (s *AudioConvertService) PreparePreview(ctx context.Context, req AudioPrevi
 	case "adjusted":
 		return s.previewAdjusted(ctx, absolute, info, req)
 	default:
-		return AudioPreview{}, userErrorParams("errors.audio.previewModeInvalid", map[string]any{"mode": req.Mode})
+		return Preview{}, userErrorParams("errors.audio.previewModeInvalid", map[string]any{"mode": req.Mode})
 	}
 }
 
 // previewSource 把原文件注册成一个不透明 token，不复制内容。
-func (s *AudioConvertService) previewSource(path string, info os.FileInfo) (AudioPreview, error) {
+func (s *Service) previewSource(path string, info os.FileInfo) (Preview, error) {
 	key := strings.Join([]string{
 		"source", path,
 		strconv.FormatInt(info.ModTime().UnixNano(), 10),
@@ -133,22 +99,22 @@ func (s *AudioConvertService) previewSource(path string, info os.FileInfo) (Audi
 	s.ensurePreviewMaps()
 	if token := s.previewCache[key]; token != "" {
 		if _, alive := s.previewTokens[token]; alive {
-			return AudioPreview{URL: audioPreviewURLPrefix + token, Cached: true}, nil
+			return Preview{URL: PreviewURLPrefix + token, Cached: true}, nil
 		}
 		delete(s.previewCache, key)
 	}
 	token, err := newAudioPreviewToken()
 	if err != nil {
-		return AudioPreview{}, userErrorCause("errors.audio.previewFailed", err)
+		return Preview{}, userErrorCause("errors.audio.previewFailed", err)
 	}
 	s.previewTokens[token] = path
 	s.previewCache[key] = token
-	return AudioPreview{URL: audioPreviewURLPrefix + token}, nil
+	return Preview{URL: PreviewURLPrefix + token}, nil
 }
 
 // previewAdjusted 按导出参数转码；缓存键包含源文件身份与全部转码参数。
-func (s *AudioConvertService) previewAdjusted(ctx context.Context, path string, info os.FileInfo, req AudioPreviewRequest) (AudioPreview, error) {
-	item := AudioExportItem{
+func (s *Service) previewAdjusted(ctx context.Context, path string, info os.FileInfo, req PreviewRequest) (Preview, error) {
+	item := ExportItem{
 		Path:        path,
 		Format:      req.Format,
 		BitrateKbps: req.BitrateKbps,
@@ -157,7 +123,7 @@ func (s *AudioConvertService) previewAdjusted(ctx context.Context, path string, 
 	}
 	format, err := item.validate()
 	if err != nil {
-		return AudioPreview{}, err
+		return Preview{}, err
 	}
 	key := strings.Join([]string{
 		"adjusted", path,
@@ -171,7 +137,7 @@ func (s *AudioConvertService) previewAdjusted(ctx context.Context, path string, 
 	if token := s.previewCache[key]; token != "" {
 		if _, alive := s.previewTokens[token]; alive {
 			s.previewMu.Unlock()
-			return AudioPreview{URL: audioPreviewURLPrefix + token, Cached: true}, nil
+			return Preview{URL: PreviewURLPrefix + token, Cached: true}, nil
 		}
 		delete(s.previewCache, key)
 	}
@@ -181,15 +147,15 @@ func (s *AudioConvertService) previewAdjusted(ctx context.Context, path string, 
 		case <-pending.done:
 			return pending.preview, pending.err
 		case <-ctx.Done():
-			return AudioPreview{}, ctx.Err()
+			return Preview{}, ctx.Err()
 		}
 	}
 	dir, err := s.previewDirectoryLocked()
 	if err != nil {
 		s.previewMu.Unlock()
-		return AudioPreview{}, err
+		return Preview{}, err
 	}
-	pending := &audioPreviewCall{done: make(chan struct{})}
+	pending := &previewCall{done: make(chan struct{})}
 	s.previewPending[key] = pending
 	s.previewMu.Unlock()
 
@@ -207,19 +173,19 @@ func (s *AudioConvertService) previewAdjusted(ctx context.Context, path string, 
 	default:
 		s.previewTokens[file.token] = filepath.Join(dir, file.fileName)
 		s.previewCache[key] = file.token
-		pending.preview = AudioPreview{URL: audioPreviewURLPrefix + file.token}
+		pending.preview = Preview{URL: PreviewURLPrefix + file.token}
 	}
 	s.previewMu.Unlock()
 
 	close(pending.done)
 	if pending.err != nil {
-		return AudioPreview{}, pending.err
+		return Preview{}, pending.err
 	}
 	return pending.preview, nil
 }
 
 // previewDirectoryLocked 惰性创建试听临时目录；调用方需持有 previewMu。
-func (s *AudioConvertService) previewDirectoryLocked() (string, error) {
+func (s *Service) previewDirectoryLocked() (string, error) {
 	if s.previewDir != "" {
 		return s.previewDir, nil
 	}
@@ -231,7 +197,7 @@ func (s *AudioConvertService) previewDirectoryLocked() (string, error) {
 	return dir, nil
 }
 
-func (s *AudioConvertService) ensurePreviewMaps() {
+func (s *Service) ensurePreviewMaps() {
 	if s.previewTokens == nil {
 		s.previewTokens = make(map[string]string)
 	}
@@ -239,19 +205,19 @@ func (s *AudioConvertService) ensurePreviewMaps() {
 		s.previewCache = make(map[string]string)
 	}
 	if s.previewPending == nil {
-		s.previewPending = make(map[string]*audioPreviewCall)
+		s.previewPending = make(map[string]*previewCall)
 	}
 }
 
 // convertPreviewFile 用与导出一致的参数转码到临时目录，但不加音量滤镜。
-func (s *AudioConvertService) convertPreviewFile(ctx context.Context, dir, source string, item AudioExportItem, format audioFormat) (audioPreviewFile, error) {
+func (s *Service) convertPreviewFile(ctx context.Context, dir, source string, item ExportItem, format audioFormat) (previewFile, error) {
 	paths := s.findTools()
 	if !paths.ready() {
-		return audioPreviewFile{}, userError("errors.audio.toolsMissing")
+		return previewFile{}, userError("errors.audio.toolsMissing")
 	}
 	token, err := newAudioPreviewToken()
 	if err != nil {
-		return audioPreviewFile{}, userErrorCause("errors.audio.previewFailed", err)
+		return previewFile{}, userErrorCause("errors.audio.previewFailed", err)
 	}
 	fileName := token + format.ext
 	output := filepath.Join(dir, fileName)
@@ -260,19 +226,18 @@ func (s *AudioConvertService) convertPreviewFile(ctx context.Context, dir, sourc
 	if err != nil {
 		_ = os.Remove(output)
 		if ctx.Err() != nil {
-			return audioPreviewFile{}, ctx.Err()
+			return previewFile{}, ctx.Err()
 		}
 		if detail := audioStderrDetail(stderr); detail != "" {
-			return audioPreviewFile{}, &localizedError{Key: "errors.audio.previewFailed", Detail: detail, cause: err}
+			return previewFile{}, &LocalizedError{Key: "errors.audio.previewFailed", Detail: detail, Cause: err}
 		}
-		return audioPreviewFile{}, userErrorCause("errors.audio.previewFailed", err)
+		return previewFile{}, userErrorCause("errors.audio.previewFailed", err)
 	}
-	return audioPreviewFile{token: token, fileName: fileName}, nil
+	return previewFile{token: token, fileName: fileName}, nil
 }
 
 // ReleasePreviews 删除本次会话的全部试听临时文件并清空 token 映射。
-// 应用退出时由 main 的 shutdown 钩子调用，离开标签时由前端调用。
-func (s *AudioConvertService) ReleasePreviews(ctx context.Context) error {
+func (s *Service) ReleasePreviews(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -281,7 +246,7 @@ func (s *AudioConvertService) ReleasePreviews(ctx context.Context) error {
 	s.previewDir = ""
 	s.previewTokens = make(map[string]string)
 	s.previewCache = make(map[string]string)
-	s.previewPending = make(map[string]*audioPreviewCall)
+	s.previewPending = make(map[string]*previewCall)
 	s.previewMu.Unlock()
 	if dir == "" {
 		return nil
@@ -292,20 +257,20 @@ func (s *AudioConvertService) ReleasePreviews(ctx context.Context) error {
 	return nil
 }
 
-// serveAudioPreview 输出 /audio-preview/<token> 指向的文件。
+// ServePreview 输出 /audio-preview/<token> 指向的文件。
 // token 只能命中服务维护的映射，因此不接受任意路径，天然防目录穿越。
 // http.ServeContent 负责 Range、If-Modified-Since 等条件请求。
-func (s *AudioConvertService) serveAudioPreview(w http.ResponseWriter, r *http.Request) {
+func (s *Service) ServePreview(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !strings.HasPrefix(r.URL.Path, audioPreviewURLPrefix) {
+	if !strings.HasPrefix(r.URL.Path, PreviewURLPrefix) {
 		http.NotFound(w, r)
 		return
 	}
-	token := strings.TrimPrefix(r.URL.Path, audioPreviewURLPrefix)
+	token := strings.TrimPrefix(r.URL.Path, PreviewURLPrefix)
 	if token == "" || strings.Contains(token, "/") {
 		http.NotFound(w, r)
 		return
