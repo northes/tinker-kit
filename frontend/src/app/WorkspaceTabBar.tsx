@@ -738,7 +738,7 @@ export function WorkspaceTabBar({
   // 卸载时停掉还在播的补滚，避免 rAF 写已卸载的视口。
   useEffect(() => () => cancelRevealAnimation(), [cancelRevealAnimation]);
 
-  const tabIds = tabs.map((tab) => tab.id);
+  const tabIds = useMemo(() => tabs.map((tab) => tab.id), [tabs]);
   const tabMotion = useWorkspaceTabStripMotion({
     tabIds,
     tabNodes: tabRefs,

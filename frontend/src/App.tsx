@@ -370,6 +370,7 @@ function AppShell() {
       diffSourceReportersRef.current.delete(id);
       diffSourcesRef.current.delete(id);
       trayDiffAlternateRef.current.delete(id);
+      freshToolTabIdsRef.current.delete(id);
     }
     setTabHostNames((current) => {
       let changed = false;
@@ -407,6 +408,7 @@ function AppShell() {
   const nextDiffTarget = useRef<'before' | 'after'>('before');
   const trayDiffAlternateRef = useRef(new Map<string, DiffTrayFillSide>());
   const settingsReady = useRef(bootSettings !== null);
+  const skipNextPersistRef = useRef(false);
   const saveInFlight = useRef(false);
   const saveQueued = useRef(false);
   const saveWaiters = useRef<SaveWaiter[]>([]);
@@ -691,11 +693,12 @@ function AppShell() {
     );
   }, [blankPickerActive, paletteOpen, romanize]);
   useEffect(() => {
-    void Events.On('navigate', (event) => {
+    const off = Events.On('navigate', (event) => {
       logFrontend(`[event] navigate data=${String(event.data)}`);
       if (event.data === 'settings') openSettingsTab();
       else if (isToolId(String(event.data))) openTool(String(event.data) as ToolId);
     });
+    return () => off();
   }, []);
   useEffect(() => {
     const onSchema = (event: Event) => setJsonSchemaOpen((event as CustomEvent<boolean>).detail);
@@ -720,6 +723,7 @@ function AppShell() {
     GetConfig()
       .then((c) => {
         settingsReady.current = true;
+        skipNextPersistRef.current = true;
         setSettings(c);
       })
       .catch(() => {
@@ -806,6 +810,10 @@ function AppShell() {
   };
   useEffect(() => {
     if (!settingsReady.current) return;
+    if (skipNextPersistRef.current) {
+      skipNextPersistRef.current = false;
+      return;
+    }
     saveQueued.current = true;
     startPersistLatest();
   }, [settings]);
@@ -887,7 +895,7 @@ function AppShell() {
     settings.language,
     settings.codeEditorFontSize,
   ]);
-  const closePalette = () => {
+  const closePalette = useCallback(() => {
     const suppressFocusRestore = suppressPaletteFocusRestoreRef.current;
     suppressPaletteFocusRestoreRef.current = false;
     setPaletteOpen(false);
@@ -896,7 +904,7 @@ function AppShell() {
       const el = lastFocusedRef.current;
       if (el instanceof HTMLElement) el.focus();
     });
-  };
+  }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const command = event.metaKey || event.ctrlKey;

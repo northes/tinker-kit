@@ -19,7 +19,7 @@ export function WorkspaceContentBoundaryProvider({
   const [boundary, setBoundary] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     setBoundary(boundaryRef.current);
-  });
+  }, []);
   return (
     <WorkspaceContentBoundaryContext.Provider value={boundary}>
       {children}
