@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -109,7 +110,7 @@ func main() {
 	realTimeService := NewRealTimeService()
 	networkTestService := NewNetworkTestService(cfgService)
 	dockService := dock.New()
-	isQuitting := false
+	var isQuitting atomic.Bool
 	// 静态资源路由：/audio-preview/ 由试听服务输出，其余路径落回内嵌前端产物。
 	assetHandler := application.AssetFileServerFS(assets)
 	assetMux := http.NewServeMux()
@@ -247,32 +248,51 @@ func main() {
 	})
 	window.Show()
 	alignWindowButtons(window.NativeWindow())
+	alignCtx, cancelAlign := context.WithCancel(context.Background())
+	app.OnShutdown(cancelAlign)
 	go func() {
-		time.Sleep(300 * time.Millisecond)
-		alignWindowButtons(window.NativeWindow())
+		select {
+		case <-alignCtx.Done():
+			return
+		case <-time.After(300 * time.Millisecond):
+			alignWindowButtons(window.NativeWindow())
+		}
 	}()
 	updateService.setBeforeRestart(func() {
 		// 更新重启走真实退出，避免 WindowClosing 钩子把它当成隐藏到托盘。
-		isQuitting = true
+		isQuitting.Store(true)
 	})
 
+	var boundsMu sync.Mutex
 	var saveTimer *time.Timer
 	persistBounds := func() {
 		x, y := window.Position()
 		w, h := window.Size()
+		boundsMu.Lock()
 		saved = &windowState{X: x, Y: y, W: w, H: h}
 		if saveTimer != nil {
 			saveTimer.Stop()
 		}
-		saveTimer = time.AfterFunc(400*time.Millisecond, func() { saveWindowState(saved) })
+		saveTimer = time.AfterFunc(400*time.Millisecond, func() {
+			boundsMu.Lock()
+			state := saved
+			boundsMu.Unlock()
+			if state != nil {
+				saveWindowState(state)
+			}
+		})
+		boundsMu.Unlock()
 	}
 	flushBounds := func() {
+		boundsMu.Lock()
 		if saveTimer != nil {
 			saveTimer.Stop()
 			saveTimer = nil
 		}
-		if saved != nil {
-			saveWindowState(saved)
+		state := saved
+		boundsMu.Unlock()
+		if state != nil {
+			saveWindowState(state)
 		}
 	}
 	window.RegisterHook(events.Common.WindowDidMove, func(*application.WindowEvent) { persistBounds() })
@@ -315,7 +335,7 @@ func main() {
 		window.SetAlwaysOnTop(false)
 	}
 	quit := func() {
-		isQuitting = true
+		isQuitting.Store(true)
 		app.Quit()
 	}
 	analyzeClipboard := func() {
@@ -477,7 +497,7 @@ func main() {
 		x, y := window.Position()
 		w, h := window.Size()
 		saveWindowState(&windowState{X: x, Y: y, W: w, H: h})
-		if isQuitting {
+		if isQuitting.Load() {
 			return
 		}
 		if runtime.GOOS == "darwin" {
