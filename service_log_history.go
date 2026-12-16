@@ -45,10 +45,7 @@ func (s *ConfigService) LogFilterHistory(action, query string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return nil, err
-	}
-	if err = os.WriteFile(path, data, 0600); err != nil {
+	if err = writeConfigAtomically(path, data); err != nil {
 		return nil, err
 	}
 	return history, nil
