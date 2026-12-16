@@ -281,13 +281,7 @@ export function ResourceList({
           <ContextMenuTrigger
             render={
               <div
-                role="button"
-                tabIndex={0}
-                className={`flex h-9 cursor-pointer items-center gap-2 border-b px-3 text-xs font-medium hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'bg-muted text-foreground' : 'text-foreground'}`}
-                onClick={() => onSelect({ targetID, resource, kind: 'group' })}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') onSelect({ targetID, resource, kind: 'group' });
-                }}
+                className={`flex h-9 items-center gap-2 border-b px-3 text-xs font-medium hover:bg-muted/50 ${active ? 'bg-muted text-foreground' : 'text-foreground'}`}
               />
             }
           >
@@ -304,7 +298,6 @@ export function ResourceList({
                 event.stopPropagation();
                 toggleGroup(`${targetID}|${item.id}`);
               }}
-              onKeyDown={(event) => event.stopPropagation()}
             >
               <CaretDown
                 weight="bold"
@@ -312,14 +305,20 @@ export function ResourceList({
                 className={`transition-transform ${collapsed ? '-rotate-90' : ''}`}
               />
             </Button>
-            {groupBusy ? (
-              <Spinner className="size-3 flex-none" />
-            ) : (
-              <Stack className="size-4 flex-none text-muted-foreground" weight="regular" />
-            )}
-            <span className="min-w-0 flex-1 truncate">
-              {t('serviceManagerTool.composeGroup', { name: item.name })}
-            </span>
+            <button
+              type="button"
+              className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => onSelect({ targetID, resource, kind: 'group' })}
+            >
+              {groupBusy ? (
+                <Spinner className="size-3 flex-none" />
+              ) : (
+                <Stack className="size-4 flex-none text-muted-foreground" weight="regular" />
+              )}
+              <span className="min-w-0 flex-1 truncate">
+                {t('serviceManagerTool.composeGroup', { name: item.name })}
+              </span>
+            </button>
           </ContextMenuTrigger>
           <ContextMenuContent className="min-w-44">
             <ContextMenuGroup>
