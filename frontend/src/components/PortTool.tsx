@@ -142,10 +142,13 @@ export default function PortTool({ active }: { active: boolean }) {
   const [manageOpen, setManageOpen] = useState(false);
   const [savingSources, setSavingSources] = useState(false);
   const sourcesLoadedRef = useRef(false);
+  const sourcesRevision = useRef(0);
 
   const refreshSources = useCallback(async () => {
+    const revision = ++sourcesRevision.current;
     try {
       const next = (await GetPortSources()) ?? [];
+      if (revision !== sourcesRevision.current) return;
       setSources(next);
       const initialLoad = !sourcesLoadedRef.current;
       sourcesLoadedRef.current = true;
@@ -161,6 +164,7 @@ export default function PortTool({ active }: { active: boolean }) {
             : fallback,
       );
     } catch (cause) {
+      if (revision !== sourcesRevision.current) return;
       setError(formatBackendError(cause));
     }
   }, []);

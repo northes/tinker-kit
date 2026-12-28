@@ -259,11 +259,13 @@ export default function NetworkTestTool({
   useEffect(() => {
     if (!active || settingsLoadStarted.current) return;
     settingsLoadStarted.current = true;
+    let cancelled = false;
     void Promise.all([
       GetNetworkTestSettings(),
       GetNetworkTestSources().catch(() => defaultNetworkTestSources),
     ])
       .then(([savedSettings, savedSources]) => {
+        if (cancelled) return;
         const sources = savedSources?.length ? savedSources : defaultNetworkTestSources;
         setNetworkTestSources(sources);
         // 只修正已经选中、但不在新列表里的发起端。还没选（null）时保持不动，等渲染取首项。
@@ -289,13 +291,27 @@ export default function NetworkTestTool({
         }
       })
       .catch((error) => {
-        console.error('读取网络测试设置失败', error);
+        if (!cancelled) console.error('读取网络测试设置失败', error);
       })
       .finally(() => {
+        if (cancelled) return;
         settingsReady.current = true;
         flushSettingsSave();
       });
+    return () => {
+      cancelled = true;
+    };
   }, [active]);
+
+  useEffect(() => {
+    return () => {
+      if (activeRunID.current) {
+        const runID = activeRunID.current;
+        activeRunID.current = '';
+        void CancelNetworkTest(runID).catch(() => {});
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -459,11 +475,8 @@ export default function NetworkTestTool({
       const available = sources.length ? sources : defaultNetworkTestSources;
       setNetworkTestSources(available);
       setSourceID((current) => {
-        const previous =
-          current && networkTestSources.some((source) => source.id === current)
-            ? current
-            : (networkTestSources[0]?.id ?? 'local');
-        return available.some((source) => source.id === previous) ? previous : 'local';
+        const fallback = available[0]?.id ?? 'local';
+        return current && available.some((source) => source.id === current) ? current : fallback;
       });
     } finally {
       setSavingSources(false);

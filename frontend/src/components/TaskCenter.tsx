@@ -39,6 +39,7 @@ import {
 } from '../../bindings/tinkerkit/imageservice';
 import { GetFileSources } from '../../bindings/tinkerkit/fileservice';
 import { OpenNotificationSettings } from '../../bindings/tinkerkit/tasknotificationservice';
+import { SetTaskSettings } from '../../bindings/tinkerkit/configservice';
 import { toast } from './ui/toast';
 import {
   primeSystemNotificationAuthorization,
@@ -374,13 +375,22 @@ export function TaskCenter({
     }
   };
 
+  const hasAnyActiveTask = useMemo(
+    () =>
+      images.some((task) => active(task.status)) ||
+      files.some((task) => active(task.status)),
+    [images, files],
+  );
+
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setNow(Date.now());
+      if (hasAnyActiveTask) {
+        setNow(Date.now());
+      }
       commitSnapshots();
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [commitSnapshots]);
+  }, [commitSnapshots, hasAnyActiveTask]);
 
   useEffect(() => {
     setConcurrencyDraft({
@@ -442,22 +452,28 @@ export function TaskCenter({
   });
 
   const selectConcurrency = (key: 'taskConcurrency' | 'taskChunkConcurrency', next: number) => {
+    const previousDraft = concurrencyDraft;
+    const previousSetting = settings[key];
     const updated = { ...concurrencyDraft, [key]: next };
     setConcurrencyDraft(updated);
     onSettingsChange({ [key]: next });
-    void (async () => {
-      const { SetTaskSettings } = await import('../../bindings/tinkerkit/configservice');
-      const saved = await SetTaskSettings(
-        updated.taskConcurrency ?? 4,
-        updated.taskChunkConcurrency ?? 4,
-        settings.taskNotificationMode ?? 'unfocused',
-      );
-      onSettingsChange({
-        taskConcurrency: saved.taskConcurrency,
-        taskChunkConcurrency: saved.taskChunkConcurrency,
-        taskNotificationMode: saved.taskNotificationMode,
+    void SetTaskSettings(
+      updated.taskConcurrency ?? 4,
+      updated.taskChunkConcurrency ?? 4,
+      settings.taskNotificationMode ?? 'unfocused',
+    )
+      .then((saved) => {
+        onSettingsChange({
+          taskConcurrency: saved.taskConcurrency,
+          taskChunkConcurrency: saved.taskChunkConcurrency,
+          taskNotificationMode: saved.taskNotificationMode,
+        });
+      })
+      .catch(() => {
+        setConcurrencyDraft(previousDraft);
+        onSettingsChange({ [key]: previousSetting });
+        toast.add({ title: t('toast.settingsFailed'), type: 'error' });
       });
-    })().catch(() => toast.add({ title: t('toast.settingsFailed'), type: 'error' }));
   };
 
   const cancelAllTasks = async () => {

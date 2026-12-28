@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Clipboard } from '@wailsio/runtime';
 import { useTranslation } from 'react-i18next';
 import {
   CreateRemoteDirectory,
@@ -162,25 +163,29 @@ export default function SshFilesTool({ active, locate = null, onCompareSourceCha
   useWorkspaceTabTitle(fileSourceTabHostName(source, profiles));
 
   const currentPathRef = useRef(currentPath);
-  const creationViewKeyRef = useRef('');
-  creationViewKeyRef.current = directoryListingKey(
+  const probeViewKey = directoryListingKey(
     sourceID,
     activeSourceProfileID,
     profileListingKey,
     currentPath,
     showHidden,
   );
+  const creationViewKeyRef = useRef(probeViewKey);
 
-  // 嗅探只在列表本身换掉（来源、目录、显示隐藏文件、配置）时作废；搜索刷新和后台任务刷新
-  // 都不该静默吞掉用户已经点击的文件。
-  const probeViewKey = creationViewKeyRef.current;
-  if (editingFile?.probe && editingFile.probe.viewKey !== probeViewKey) {
-    setEditingFile(null);
-  }
-  // 图片预览同样只在列表本身换掉时作废，搜索和后台刷新不该关掉正在看的图。
-  if (previewingImage && previewingImage.viewKey !== probeViewKey) {
-    setPreviewingImage(null);
-  }
+  useEffect(() => {
+    creationViewKeyRef.current = probeViewKey;
+  }, [probeViewKey]);
+
+  // 嗅探和图片预览只在列表本身换掉（来源、目录、显示隐藏文件、配置）时作废；
+  // 搜索刷新和后台任务刷新不该静默吞掉用户已经点击的文件或关掉正在看的图。
+  useEffect(() => {
+    setEditingFile((current) =>
+      current?.probe && current.probe.viewKey !== probeViewKey ? null : current,
+    );
+    setPreviewingImage((current) =>
+      current && current.viewKey !== probeViewKey ? null : current,
+    );
+  }, [probeViewKey]);
 
   useEffect(() => {
     currentPathRef.current = currentPath;
@@ -342,8 +347,7 @@ export default function SshFilesTool({ active, locate = null, onCompareSourceCha
 
   const copyPathToClipboard = async (pathValues: string[]) => {
     try {
-      if (!navigator.clipboard) throw new Error('clipboard unavailable');
-      await navigator.clipboard.writeText(pathValues.join('\n'));
+      await Clipboard.SetText(pathValues.join('\n'));
       toast.add({ title: t('sshFilesTool.pathCopied'), type: 'success' });
     } catch {
       toast.add({ title: t('sshFilesTool.copyPathFailed'), type: 'error' });

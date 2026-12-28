@@ -60,22 +60,25 @@ export function useAppShellEvents({
   closePalette,
 }: UseAppShellEventsOptions) {
   const { t } = useTranslation();
-  const [sshHostKeyPrompt, setSSHHostKeyPrompt] = useState<SSHHostKeyPrompt | null>(null);
+  const [sshHostKeyQueue, setSSHHostKeyQueue] = useState<SSHHostKeyPrompt[]>([]);
+  const sshHostKeyPrompt = sshHostKeyQueue[0] ?? null;
   const sshHostKeyPromptResponseRef = useRef<string | null>(null);
   const trayDiffAlternateRef = useRef(new Map<string, DiffTrayFillSide>());
 
-  onTabsClosedRef.current = (ids) => {
-    for (const id of ids) {
-      trayDiffAlternateRef.current.delete(id);
-    }
-  };
+  useEffect(() => {
+    onTabsClosedRef.current = (ids) => {
+      for (const id of ids) {
+        trayDiffAlternateRef.current.delete(id);
+      }
+    };
+  }, [onTabsClosedRef]);
 
   const respondSSHHostKeyPrompt = useCallback(
     (accepted: boolean) => {
       const prompt = sshHostKeyPrompt;
       if (!prompt || sshHostKeyPromptResponseRef.current === prompt.id) return;
       sshHostKeyPromptResponseRef.current = prompt.id;
-      setSSHHostKeyPrompt(null);
+      setSSHHostKeyQueue((current) => current.filter((item) => item.id !== prompt.id));
       void ResolveSSHHostKeyPrompt(prompt.id, accepted)
         .catch((error) => {
           logFrontend(`[ssh] host key prompt response failed: ${String(error)}`);
@@ -98,7 +101,9 @@ export function useAppShellEvents({
     const off = Events.On('ssh:host-key', (event) => {
       const prompt = parseSSHHostKeyPrompt(event.data);
       if (!prompt) return;
-      setSSHHostKeyPrompt((current) => current ?? prompt);
+      setSSHHostKeyQueue((current) =>
+        current.some((item) => item.id === prompt.id) ? current : [...current, prompt],
+      );
     });
     return () => off();
   }, []);

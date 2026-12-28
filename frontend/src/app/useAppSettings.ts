@@ -217,15 +217,24 @@ export function useAppSettings() {
 
   useEffect(() => {
     if (settingsReady.current) return;
+    let cancelled = false;
     GetConfig()
       .then((c) => {
+        if (cancelled) return;
         settingsReady.current = true;
+        if (saveQueued.current || saveInFlight.current) {
+          // 启动拉取期间用户已修改设置，避免用旧快照覆盖。
+          return;
+        }
         skipNextPersistRef.current = true;
         setSettings(c);
       })
       .catch(() => {
-        settingsReady.current = true;
+        if (!cancelled) settingsReady.current = true;
       });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   persistLatestRef.current = async () => {
@@ -250,7 +259,7 @@ export function useAppSettings() {
               imageSources: canonical.imageSources,
             };
             settingsRef.current = committed;
-            setSettingsWithThemeTransition(committed);
+            setSettings(committed);
             sourceRequest.resolve();
           } catch (error) {
             sourceRequest.reject(error);
@@ -306,7 +315,6 @@ export function useAppSettings() {
       const transaction = new Promise<void>((resolve, reject) => {
         imageSourceSaveRequests.current.push({ patch, resolve, reject });
       });
-      saveQueued.current = true;
       startPersistLatest();
       return transaction;
     },

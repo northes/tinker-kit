@@ -171,6 +171,16 @@ export default function ServiceManagerTool({
   };
 
   useEffect(() => {
+    const requests = inventoryRequests.current;
+    return () => {
+      for (const request of requests.values()) {
+        void request.cancel();
+      }
+      requests.clear();
+    };
+  }, []);
+
+  useEffect(() => {
     const media = window.matchMedia('(max-width: 800px)');
     const update = () => setPanelOrientation(media.matches ? 'vertical' : 'horizontal');
     media.addEventListener('change', update);

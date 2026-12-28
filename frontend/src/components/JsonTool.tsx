@@ -450,7 +450,7 @@ export default function JsonTool({
   const copyPane = async (pane: 'input' | 'result') => {
     const value = pane === 'input' ? input : result;
     try {
-      await navigator.clipboard.writeText(value);
+      await Clipboard.SetText(value);
     } catch {
       toast.add({ title: t('toast.copyFailed'), type: 'error' });
       return;
@@ -542,7 +542,7 @@ export default function JsonTool({
       }
       void (async () => {
         try {
-          await navigator.clipboard.writeText(toCopy);
+          await Clipboard.SetText(toCopy);
           const bytes = new TextEncoder().encode(toCopy).length;
           toast.add({ title: t('toast.copied', { value: `${bytes} ${t('jsonTool.bytes')}` }) });
         } catch {
@@ -562,7 +562,8 @@ export default function JsonTool({
       });
     }
     releasePending();
-  }, [pending, pipeline, requestAutoFormat]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending, requestAutoFormat]);
 
   useEffect(() => {
     if (!schema) return;
