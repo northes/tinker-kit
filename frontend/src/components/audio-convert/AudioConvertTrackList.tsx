@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LuInbox } from 'react-icons/lu';
+import { Tray } from '@phosphor-icons/react';
 
 import type { AudioConvertFormat } from '../../lib/audioConvertBackend';
 import type { AudioPreviewMode, AudioPreviewRequest } from '../../lib/audioPreview';
@@ -24,7 +24,7 @@ import {
   type TrackOverride,
 } from './audioConvertModel';
 
-const emptyStateIcon = <LuInbox className={toolStateStatusIconClass} aria-hidden />;
+const emptyStateIcon = <Tray className={toolStateStatusIconClass} aria-hidden />;
 
 export type AudioConvertTrackListProps = {
   tracks: TrackItem[];
