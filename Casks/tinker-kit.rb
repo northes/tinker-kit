@@ -1,6 +1,6 @@
 cask "tinker-kit" do
-  version "0.27.1"
-  sha256 "96721bad8536db0cf8b0f23a6e86e02c8e0d4c9f432bfa939fb46a3be90b20ac"
+  version "0.28.0"
+  sha256 "eedecf7c8faf9824f4fd6a4470de0bb65596daeefc36703a50e19aa159cf3f47"
 
   url "https://github.com/northes/tinker-kit/releases/download/v#{version}/TinkerKit-#{version}-darwin-universal.dmg"
   name "TinkerKit"
