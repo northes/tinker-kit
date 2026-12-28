@@ -205,12 +205,16 @@ func (r *networkTestRun) runHTTP(request NetworkTestRequest) error {
 	if err := route.resolveSystemProxy(target); err != nil {
 		return err
 	}
+	remaining := time.Until(deadlineOr(r.ctx, time.Now().Add(10*time.Second)))
+	if remaining <= 0 {
+		remaining = time.Millisecond
+	}
 	transport := &http.Transport{
 		Proxy:                 route.proxyFunc,
 		DialContext:           route.dialContext,
 		TLSClientConfig:       networkTLSConfig(request.SkipTLSVerify),
-		TLSHandshakeTimeout:   time.Until(deadlineOr(r.ctx, time.Now().Add(10*time.Second))),
-		ResponseHeaderTimeout: time.Until(deadlineOr(r.ctx, time.Now().Add(10*time.Second))),
+		TLSHandshakeTimeout:   remaining,
+		ResponseHeaderTimeout: remaining,
 		DisableKeepAlives:     true,
 	}
 	defer transport.CloseIdleConnections()

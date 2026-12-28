@@ -36,6 +36,8 @@ func NewConfigService() *ConfigService {
 			}
 			cfg = defaultConfig()
 		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		log.Printf("[config] failed to read %s (%v); using default config in memory", path, err)
 	}
 	cfg = normalizeConfig(cfg)
 	return &ConfigService{path: path, cfg: cfg}

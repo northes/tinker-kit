@@ -19,7 +19,7 @@ func (s *Service) selectDownloadTarget(remotePaths []string, chooseDirectory boo
 	if s == nil || s.chooseDownloadTarget == nil {
 		return "", userError("errors.common.notInitialized")
 	}
-	return s.selectDownloadTarget(remotePaths, chooseDirectory)
+	return s.chooseDownloadTarget(remotePaths, chooseDirectory)
 }
 
 func (s *Service) StartFileDownload(sourceID string, remotePaths []string) (FileTaskSnapshot, error) {

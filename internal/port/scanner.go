@@ -13,6 +13,33 @@ import (
 	"time"
 )
 
+const maxRemotePortOutputBytes = 8 * 1024 * 1024
+
+// limitedBuffer 限制远端命令输出容量，避免异常输出占满内存。
+type limitedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.limit <= 0 {
+		return len(p), nil
+	}
+	remain := b.limit - b.buf.Len()
+	if remain > 0 {
+		if len(p) <= remain {
+			_, _ = b.buf.Write(p)
+		} else {
+			_, _ = b.buf.Write(p[:remain])
+		}
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) Bytes() []byte {
+	return b.buf.Bytes()
+}
+
 // lsof 的字段模式保留进程与文件描述符边界，避免按空格拆解进程名或地址。
 func parseLsofPorts(output []byte) []Entry {
 	rows := make([]Entry, 0)
@@ -169,7 +196,9 @@ func (s *Service) ListPorts(ctx context.Context, sourceID string) (entries []Ent
 		var err error
 		portOutput, err = exec.CommandContext(ctx, command, args...).Output()
 		// lsof 在没有匹配端口时返回 1；其余错误应展示给用户。
-		if err != nil && !(mode == "lsof" && len(portOutput) == 0) {
+		var exitErr *exec.ExitError
+		isLsofNoMatch := mode == "lsof" && len(portOutput) == 0 && errors.As(err, &exitErr) && exitErr.ExitCode() == 1
+		if err != nil && !isLsofNoMatch {
 			return nil, userErrorCause("errors.port.scanFailed", err)
 		}
 		ps, _ = exec.CommandContext(ctx, "ps", "-eo", "pid=,ppid=,user=,comm=").Output()
@@ -191,8 +220,8 @@ func (s *Service) ListPorts(ctx context.Context, sourceID string) (entries []Ent
 		}
 		defer session.Close()
 		// 固定命令，不拼接用户输入；标记用于区分扫描器和进程表。
-		var stdout bytes.Buffer
-		session.Stdout = &stdout
+		stdout := &limitedBuffer{limit: maxRemotePortOutputBytes}
+		session.Stdout = stdout
 		const command = "if command -v lsof >/dev/null 2>&1; then printf '__PORT_LSOF__\\n'; lsof -nP -iTCP -iUDP -FpcLfnPR || true; elif command -v ss >/dev/null 2>&1; then printf '__PORT_SS__\\n'; ss -H -tunap; else exit 127; fi; printf '__PORT_PS__\\n'; ps -eo pid=,ppid=,user=,comm=; printf '__PORT_ARGS__\\n'; ps -eo pid=,args="
 		if err := session.Start(command); err != nil {
 			return nil, userErrorCause("errors.port.scanFailed", err)
@@ -209,6 +238,7 @@ func (s *Service) ListPorts(ctx context.Context, sourceID string) (entries []Ent
 			}
 		case <-ctx.Done():
 			_ = session.Close()
+			<-wait
 			return nil, ctx.Err()
 		}
 		output := stdout.Bytes()

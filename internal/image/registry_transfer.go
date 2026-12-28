@@ -83,18 +83,24 @@ func (s *Service) StartRegistryImagePulls(sourceID string, changes []DockerImage
 		return ImageExportResult{}, err
 	}
 	for _, change := range changes {
-		s.enqueueRegistryImagePull(source, change, options)
+		if err := s.enqueueRegistryImagePull(source, change, options); err != nil {
+			return ImageExportResult{}, err
+		}
 	}
 	return ImageExportResult{Started: len(changes), Snapshot: s.GetImageTasks()}, nil
 }
 
-func (s *Service) enqueueRegistryImagePull(source ImageSource, change DockerImageReferenceChange, options ImagePullOptions) {
+func (s *Service) enqueueRegistryImagePull(source ImageSource, change DockerImageReferenceChange, options ImagePullOptions) error {
+	reference, err := name.ParseReference(change.Source)
+	if err != nil {
+		return userErrorCause("errors.imageExport.invalidImageReference", err)
+	}
 	ctx, cancel := context.WithCancel(s.serviceContext())
-	reference, _ := name.ParseReference(change.Source)
 	origin := s.pullOrigin(reference, source, options)
 	id := s.createImageTask(imageTaskState{ImageTask: ImageTask{Type: imageTaskTypePull, SourceID: source.ID, ImageID: change.Source, Path: change.Target, ProgressUnit: "bytes"}, pullOptions: options, cancel: cancel})
 	s.exportWG.Add(1)
 	go func() { defer s.exportWG.Done(); s.runRegistryImagePull(ctx, id, source, origin, change, options) }()
+	return nil
 }
 
 func (s *Service) runRegistryImagePull(ctx context.Context, taskID string, source, origin ImageSource, change DockerImageReferenceChange, options ImagePullOptions) {

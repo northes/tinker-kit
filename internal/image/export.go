@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -110,8 +111,10 @@ func (s *Service) pruneTasksLocked() {
 	s.taskOrder = retained
 }
 
+var imageTaskIDSequence atomic.Uint64
+
 func newTaskID() string {
-	return fmt.Sprintf("image-task-%d", time.Now().UnixNano())
+	return fmt.Sprintf("image-task-%d-%d", time.Now().UnixNano(), imageTaskIDSequence.Add(1))
 }
 
 func exportFilename(imageID string) string {

@@ -485,7 +485,10 @@ func main() {
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		x, y := window.Position()
 		w, h := window.Size()
-		saveWindowState(&windowState{X: x, Y: y, W: w, H: h})
+		boundsMu.Lock()
+		saved = &windowState{X: x, Y: y, W: w, H: h}
+		boundsMu.Unlock()
+		flushBounds()
 		if isQuitting.Load() {
 			return
 		}

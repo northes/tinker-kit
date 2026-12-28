@@ -18,6 +18,32 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+const maxSystemSFTPErrorBytes = 64 * 1024
+
+type limitedStderrBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *limitedStderrBuffer) Write(p []byte) (int, error) {
+	if b.limit <= 0 {
+		return len(p), nil
+	}
+	remain := b.limit - b.buf.Len()
+	if remain > 0 {
+		if len(p) <= remain {
+			_, _ = b.buf.Write(p)
+		} else {
+			_, _ = b.buf.Write(p[:remain])
+		}
+	}
+	return len(p), nil
+}
+
+func (b *limitedStderrBuffer) String() string {
+	return b.buf.String()
+}
+
 // PersistentSFTPSession 供目录浏览与异步元数据查询复用同一条 SSH/SFTP 连接。
 // refs 保护已经借出的会话，配置变化时旧会话会在最后一个调用结束后关闭。
 type PersistentSFTPSession struct {
@@ -373,8 +399,8 @@ func (s *Service) dialSFTPWithOptions(
 		if err != nil {
 			return nil, nil, userError("errors.sshFile.startSystemSSHFailed")
 		}
-		var stderr bytes.Buffer
-		command.Stderr = &stderr
+		stderr := &limitedStderrBuffer{limit: maxSystemSFTPErrorBytes}
+		command.Stderr = stderr
 		if err := command.Start(); err != nil {
 			return nil, nil, userErrorCause("errors.sshFile.startSystemSSHFailed", err)
 		}

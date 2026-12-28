@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	internalssh "tinkerkit/internal/ssh"
@@ -73,13 +74,15 @@ func (s *Service) taskSnapshotLocked() FileTaskSnapshot {
 	return FileTaskSnapshot{Revision: *s.taskRevision, Tasks: tasks}
 }
 
+var fileTaskIDSequence atomic.Uint64
+
 func (s *Service) createFileTask(
 	task FileTask,
 	ctx context.Context,
 	cancel context.CancelFunc,
 ) string {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	task.ID = fmt.Sprintf("ssh-file-task-%d", time.Now().UnixNano())
+	task.ID = fmt.Sprintf("ssh-file-task-%d-%d", time.Now().UnixNano(), fileTaskIDSequence.Add(1))
 	task.Status, task.Stage = fileTaskQueued, fileTaskQueued
 	task.CreatedAt, task.UpdatedAt = now, now
 	s.taskMu.Lock()

@@ -19,7 +19,7 @@ type Service struct {
 	monitors    map[string]*logMonitorState
 	remoteEnvMu sync.Mutex
 	remoteEnv   map[string]RemoteCommandEnv
-	emit        func(string, any)
+	emit        atomic.Pointer[func(string, any)]
 	sequence    atomic.Uint64
 
 	metricMu        sync.Mutex
@@ -51,8 +51,22 @@ func NewService(deps Dependencies) *Service {
 }
 
 func (s *Service) SetEventEmitter(emit func(string, any)) {
-	if s != nil {
-		s.emit = emit
+	if s == nil {
+		return
+	}
+	if emit == nil {
+		s.emit.Store(nil)
+		return
+	}
+	s.emit.Store(&emit)
+}
+
+func (s *Service) emitEvent(name string, payload any) {
+	if s == nil {
+		return
+	}
+	if emit := s.emit.Load(); emit != nil && *emit != nil {
+		(*emit)(name, payload)
 	}
 }
 

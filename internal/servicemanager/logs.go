@@ -256,9 +256,7 @@ func (s *Service) totalLogBytesLocked() int {
 }
 
 func (s *Service) emitState(m LogMonitor) {
-	if s.emit != nil {
-		s.emit("service-manager:log-state", m)
-	}
+	s.emitEvent("service-manager:log-state", m)
 }
 
 func (s *Service) flushLogBatches() {
@@ -271,8 +269,8 @@ func (s *Service) flushLogBatches() {
 		}
 	}
 	s.mu.Unlock()
-	if len(batches) > 0 && s.emit != nil {
-		s.emit("service-manager:logs", serviceLogEvent{Lines: batches})
+	if len(batches) > 0 {
+		s.emitEvent("service-manager:logs", serviceLogEvent{Lines: batches})
 	}
 }
 

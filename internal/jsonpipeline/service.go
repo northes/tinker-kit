@@ -14,7 +14,6 @@ const (
 	jsonPipelinePreviewBytes    = 256 * 1024
 	jsonPipelineMaxResults      = 8
 	jsonPipelineMaxSessions     = 24
-	jsonPipelineSessionTTL      = 30 * time.Minute
 	jsonPipelineMaxTextBytes    = 64 * 1024 * 1024
 	jsonPipelineTablePageLimit  = 200
 	jsonPipelineCompletionLimit = 100
@@ -157,7 +156,7 @@ type Service struct {
 	engine   *Engine
 	ctx      context.Context
 	cancel   context.CancelFunc
-	emit     func(string, any)
+	emit     atomic.Pointer[func(string, any)]
 	sequence atomic.Uint64
 }
 
@@ -171,7 +170,25 @@ func NewService() *Service {
 	}
 }
 
-func (s *Service) SetEventEmitter(emit func(string, any)) { s.emit = emit }
+func (s *Service) SetEventEmitter(emit func(string, any)) {
+	if s == nil {
+		return
+	}
+	if emit == nil {
+		s.emit.Store(nil)
+		return
+	}
+	s.emit.Store(&emit)
+}
+
+func (s *Service) emitEvent(name string, payload any) {
+	if s == nil {
+		return
+	}
+	if emit := s.emit.Load(); emit != nil && *emit != nil {
+		(*emit)(name, payload)
+	}
+}
 func (s *Service) Shutdown() {
 	if s == nil {
 		return
@@ -202,8 +219,17 @@ func (s *Service) OpenPipelineSession() PipelineSessionInfo {
 	}
 	s.mu.Lock()
 	s.sessions[id] = session
-	s.evictSessionsLocked()
+	evicted := s.evictSessionsLocked()
 	s.mu.Unlock()
+	if evicted != nil {
+		evicted.mu.Lock()
+		cancel := evicted.cancel
+		evicted.cancel = nil
+		evicted.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+	}
 	return PipelineSessionInfo{SessionID: id, ProtocolVersion: jsonPipelineProtocolVersion}
 }
 
@@ -233,9 +259,9 @@ func (s *Service) session(sessionID string) *pipelineSession {
 	return session
 }
 
-func (s *Service) evictSessionsLocked() {
+func (s *Service) evictSessionsLocked() *pipelineSession {
 	if len(s.sessions) <= jsonPipelineMaxSessions {
-		return
+		return nil
 	}
 	oldestID := ""
 	var oldest time.Time
@@ -246,8 +272,11 @@ func (s *Service) evictSessionsLocked() {
 		}
 	}
 	if oldestID != "" {
+		evicted := s.sessions[oldestID]
 		delete(s.sessions, oldestID)
+		return evicted
 	}
+	return nil
 }
 
 // UpdatePipelineState 是唯一的状态入口：source 变化才递增 docID，流水线变化才
@@ -343,9 +372,7 @@ func (s *Service) compute(sessionID string, mutationID uint64, pair PipelinePair
 	}
 	payload, result := sessionResultPayloadLocked(session, run, pair, mutationID)
 	session.mu.Unlock()
-	if s.emit != nil {
-		s.emit("json-pipeline:result", payload)
-	}
+	s.emitEvent("json-pipeline:result", payload)
 	_ = result
 }
 

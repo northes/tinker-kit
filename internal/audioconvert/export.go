@@ -1,6 +1,7 @@
 package audioconvert
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -8,7 +9,33 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+const (
+	audioConvertItemTimeout    = 15 * time.Minute
+	audioConvertMaxOutputBytes = 1 << 20 // 1 MiB
+)
+
+type limitedOutputBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *limitedOutputBuffer) Write(p []byte) (int, error) {
+	if b.limit <= 0 {
+		return len(p), nil
+	}
+	remain := b.limit - b.buf.Len()
+	if remain > 0 {
+		if len(p) <= remain {
+			_, _ = b.buf.Write(p)
+		} else {
+			_, _ = b.buf.Write(p[:remain])
+		}
+	}
+	return len(p), nil
+}
 
 // audioFilePlan 是一条音频的落盘位置，全部落点在写出前确定。
 type audioFilePlan struct {
@@ -196,11 +223,16 @@ func (s *Service) convertAudioItem(ctx context.Context, ffmpeg string, plan audi
 	}
 	defer os.RemoveAll(staging)
 	tempPath := filepath.Join(staging, "output"+format.ext)
-	// 整个已开始的文件，包括成功后的发布，继续执行到完成。
+	// 整个已开始的文件继续执行到完成，但叠加单文件超时与有限输出缓冲防止异常卡死或内存膨胀。
+	itemCtx, cancelItem := context.WithTimeout(context.WithoutCancel(ctx), audioConvertItemTimeout)
+	defer cancelItem()
 	args := audioFFmpegArgs(plan.source, tempPath, item, format)
-	stderr, err := s.command(context.WithoutCancel(ctx), ffmpeg, args...).CombinedOutput()
-	if err != nil {
-		return "", false, audioConversionError(stderr, err)
+	output := &limitedOutputBuffer{limit: audioConvertMaxOutputBytes}
+	cmd := s.command(itemCtx, ffmpeg, args...)
+	cmd.Stdout = output
+	cmd.Stderr = output
+	if err := cmd.Run(); err != nil {
+		return "", false, audioConversionError(output.buf.Bytes(), err)
 	}
 
 	converted, err := os.Open(tempPath)

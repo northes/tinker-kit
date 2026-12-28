@@ -319,6 +319,7 @@ func RunCommandLine(ctx context.Context, client *ssh.Client, label, commandLine 
 		return stdout.Bytes(), nil
 	case <-ctx.Done():
 		_ = client.Close()
+		<-wait
 		return stdout.Bytes(), ctx.Err()
 	}
 }
@@ -348,6 +349,7 @@ func RunCommandToWriter(ctx context.Context, client *ssh.Client, cliPath string,
 		return nil
 	case <-ctx.Done():
 		_ = client.Close()
+		<-wait
 		return ctx.Err()
 	}
 }
